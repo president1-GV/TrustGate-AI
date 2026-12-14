@@ -14,10 +14,10 @@ const THEME_STORAGE_KEY = "trustgate-theme";
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = React.useState<Theme>(() => {
-    if (typeof window === "undefined") return "dark";
+    if (typeof window === "undefined") return "light";
     const saved = localStorage.getItem(THEME_STORAGE_KEY) as Theme | null;
     if (saved === "light" || saved === "dark") return saved;
-    return "dark";
+    return "light";
   });
 
   const applyTheme = React.useCallback((t: Theme) => {

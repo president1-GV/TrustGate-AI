@@ -197,8 +197,14 @@ export function ScreeningProvider({ children }: { children: React.ReactNode }) {
   const activeRunIdRef = React.useRef<string | null>(null);
   const blobUrlRef = React.useRef<string | null>(null);
 
-  // Check Python MIDV-2020 LLM Engine connectivity
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+
+  // Check Python MIDV-2020 LLM Engine connectivity only for authenticated screening sessions
   React.useEffect(() => {
+    if (!isAuthenticated) {
+      setMidvOnline(false);
+      return;
+    }
     let active = true;
     checkMidvHealth().then((res) => {
       if (active) setMidvOnline(res.online);
@@ -206,7 +212,7 @@ export function ScreeningProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isAuthenticated]);
 
   // Cleanup blob URLs on unmount
   React.useEffect(() => {

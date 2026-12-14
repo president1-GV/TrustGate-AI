@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#020617" />
+    <meta name="theme-color" content="#ffffff" />
     <meta
       name="description"
       content="TRUSTGATE AI — AI-assisted identity and document screening for authorized border-security personnel. See beyond the document."
@@ -12,12 +12,12 @@
     <!-- Official TrustGate AI Favicon & Branding -->
     <link rel="icon" type="image/png" href="/trustgate-logo.png" />
     <link rel="apple-touch-icon" href="/trustgate-logo.png" />
-    <!-- Hardened Security & Anti-Exploitation Policy -->
+    <!-- Hardened Security & Anti-Exploitation Policy (frame-ancestors enforced via HTTP headers in vercel.json/nginx.conf) -->
     <meta http-equiv="X-Content-Type-Options" content="nosniff" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self' blob: data: https: ws: wss:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' blob: data: https:; media-src 'self' blob: data: mediastream:; connect-src 'self' blob: data: http://localhost:8000 https: ws: wss:; worker-src 'self' blob:; frame-ancestors 'none';"
+      content="default-src 'self' blob: data: https: ws: wss:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' blob: data: https:; media-src 'self' blob: data: mediastream:; connect-src 'self' blob: data: http://localhost:8000 https: ws: wss:; worker-src 'self' blob:;"
     />
     <link rel="canonical" href="https://i8yy29ec.insforge.site" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -30,7 +30,12 @@
       (function() {
         try {
           var t = localStorage.getItem('trustgate-theme');
-          if (t === 'light') {
+          if (t === 'dark') {
+            document.documentElement.classList.remove('light');
+            document.documentElement.classList.add('dark');
+            document.documentElement.setAttribute('data-theme', 'dark');
+            document.documentElement.style.colorScheme = 'dark';
+          } else {
             document.documentElement.classList.remove('dark');
             document.documentElement.classList.add('light');
             document.documentElement.setAttribute('data-theme', 'light');
@@ -40,7 +45,7 @@
       })();
     </script>
   </head>
-  <body class="bg-ink text-slate-200 antialiased">
+  <body class="bg-white dark:bg-ink text-slate-900 dark:text-slate-200 antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

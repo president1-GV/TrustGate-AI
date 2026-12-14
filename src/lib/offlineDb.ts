@@ -1675,19 +1675,25 @@ export async function syncLocalDbWithRemote(): Promise<number> {
     const db = await getDb();
     let remoteCases: any[] = [];
 
-    // If online, fetch authoritative cases from PostgreSQL
+    // If online AND authenticated with an active session, fetch authoritative cases from PostgreSQL
     if (typeof navigator !== "undefined" && navigator.onLine) {
       try {
         const { supabase } = await import("./supabase");
-        const res = await supabase
-          .from("cases")
-          .select(
-            "id,case_code,created_by,assigned_to,document_type,country_code,status,risk_score,risk_level,processing_time_ms,review_status,priority,is_demo,officer_decision,decision_timestamp,notes,created_at,updated_at,storage_url,image_url,ai_risk_score"
-          )
-          .order("created_at", { ascending: false })
-          .limit(1000);
-        if (res.data && res.data.length > 0) {
-          remoteCases = res.data;
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session?.access_token) {
+          const res = await supabase
+            .from("cases")
+            .select(
+              "id,case_code,created_by,assigned_to,document_type,country_code,status,risk_score,risk_level,processing_time_ms,review_status,priority,is_demo,officer_decision,decision_timestamp,notes,created_at,updated_at,storage_url,ai_risk_score"
+            )
+            .order("created_at", { ascending: false })
+            .limit(1000);
+          if (res.data && res.data.length > 0) {
+            remoteCases = res.data.map((r) => ({
+              ...r,
+              image_url: r.storage_url ?? null,
+            }));
+          }
         }
       } catch (err) {
         console.warn("[TrustGate Offline DB] Remote cases fetch note:", err);
@@ -1782,25 +1788,28 @@ export async function syncLocalDbWithRemote(): Promise<number> {
       tx.onerror = () => reject(tx.error);
     });
 
-    // Also sync remote audit_logs into IndexedDB so local DB has 100% of audit history
+    // Also sync remote audit_logs into IndexedDB when authenticated so local DB has 100% of audit history
     if (typeof navigator !== "undefined" && navigator.onLine) {
       try {
         const { supabase } = await import("./supabase");
-        const aRes = await supabase
-          .from("audit_logs")
-          .select("id,actor_id,action,case_id,event_type,result,metadata,created_at")
-          .order("created_at", { ascending: false })
-          .limit(300);
-        if (aRes.data && aRes.data.length > 0) {
-          await new Promise<void>((resolveAudit) => {
-            const aTx = db.transaction(["audit_logs"], "readwrite");
-            const aStore = aTx.objectStore("audit_logs");
-            for (const aRow of aRes.data) {
-              aStore.put(aRow);
-            }
-            aTx.oncomplete = () => resolveAudit();
-            aTx.onerror = () => resolveAudit();
-          });
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session?.access_token) {
+          const aRes = await supabase
+            .from("audit_logs")
+            .select("id,actor_id,action,case_id,event_type,result,metadata,created_at")
+            .order("created_at", { ascending: false })
+            .limit(300);
+          if (aRes.data && aRes.data.length > 0) {
+            await new Promise<void>((resolveAudit) => {
+              const aTx = db.transaction(["audit_logs"], "readwrite");
+              const aStore = aTx.objectStore("audit_logs");
+              for (const aRow of aRes.data) {
+                aStore.put(aRow);
+              }
+              aTx.oncomplete = () => resolveAudit();
+              aTx.onerror = () => resolveAudit();
+            });
+          }
         }
       } catch (aErr) {
         console.warn("[TrustGate Offline DB] Remote audit_logs sync note:", aErr);

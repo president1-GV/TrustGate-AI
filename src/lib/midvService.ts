@@ -331,12 +331,27 @@ export interface MidvVerificationResult {
   };
 }
 
-const MIDV_API_BASE = "http://localhost:8000";
+const MIDV_API_BASE = (import.meta.env?.VITE_MIDV_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+
+function shouldProbeMidvEngine(): boolean {
+  const configuredUrl = String(import.meta.env?.VITE_MIDV_API_URL || "").trim();
+  if (configuredUrl) return true;
+  if (typeof window === "undefined") return false;
+  // In production builds without an explicit VITE_MIDV_API_URL endpoint, avoid polling unconfigured localhost:8000
+  if (import.meta.env?.PROD && String(import.meta.env?.VITE_ENABLE_LOCAL_MIDV || "") !== "true") {
+    return false;
+  }
+  const host = window.location.hostname;
+  return host === "localhost" || host === "127.0.0.1";
+}
 
 /**
  * Check connectivity to the local Python MIDV-2020 & FaceForensics++ LLM service.
  */
 export async function checkMidvHealth(): Promise<{ online: boolean; metadata?: any }> {
+  if (!shouldProbeMidvEngine()) {
+    return { online: false };
+  }
   try {
     const res = await fetch(`${MIDV_API_BASE}/health`, { method: "GET", signal: AbortSignal.timeout(2000) });
     if (!res.ok) return { online: false };
