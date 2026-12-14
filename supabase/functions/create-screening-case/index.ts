@@ -1,21 +1,41 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
+const STATIC_CORS_HEADERS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  Vary: "Origin",
 };
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const configured = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const reqOrigin = req.headers.get("Origin") ?? "";
+  const allowOrigin =
+    configured.length === 0
+      ? "*"
+      : configured.includes(reqOrigin)
+      ? reqOrigin
+      : configured[0];
+  return {
+    ...STATIC_CORS_HEADERS,
+    "Access-Control-Allow-Origin": allowOrigin,
+  };
+}
 
 const CASE_CODE_REGEX = /^[A-Za-z0-9_-]{3,64}$/;
 const RISK_LEVELS = new Set(["LOW", "MEDIUM", "HIGH"]);
 const WRITE_ROLES = new Set(["officer", "supervisor", "admin"]);
+const ALLOWED_UPLOAD_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string> = { "Access-Control-Allow-Origin": "*", ...STATIC_CORS_HEADERS }): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      ...CORS_HEADERS,
+      ...corsHeaders,
       "Content-Type": "application/json",
     },
   });
@@ -28,24 +48,26 @@ function clampScore(value: unknown, fallback = 50): number {
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const respond = (body: unknown, status = 200) => jsonResponse(body, status, corsHeaders);
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: CORS_HEADERS });
+    return new Response("ok", { headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
+    return respond({ error: "Method not allowed" }, 405);
   }
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     if (!supabaseUrl || !serviceRoleKey) {
-      return jsonResponse({ error: "Server configuration missing" }, 500);
+      return respond({ error: "Server configuration missing" }, 500);
     }
 
     const authHeader = req.headers.get("Authorization") ?? "";
     if (!authHeader.startsWith("Bearer ")) {
-      return jsonResponse({ error: "Missing or invalid Authorization header" }, 401);
+      return respond({ error: "Missing or invalid Authorization header" }, 401);
     }
 
     const token = authHeader.slice(7).trim();
@@ -55,7 +77,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: authError } = await supabaseAdmin.auth.getUser(token);
     if (authError || !userData?.user) {
-      return jsonResponse({ error: "Unauthorized session" }, 401);
+      return respond({ error: "Unauthorized session" }, 401);
     }
     const caller = userData.user;
 
@@ -65,7 +87,7 @@ Deno.serve(async (req: Request) => {
       .eq("user_id", caller.id);
 
     if (roleError) {
-      return jsonResponse({ error: "Failed to verify caller role" }, 500);
+      return respond({ error: "Failed to verify caller role" }, 500);
     }
 
     const roles = (roleRows ?? [])
@@ -80,22 +102,36 @@ Deno.serve(async (req: Request) => {
       effectiveRoles.includes("admin") || effectiveRoles.includes("supervisor");
 
     if (!canWrite) {
-      return jsonResponse({ error: "Forbidden: insufficient role to create cases" }, 403);
+      return respond({ error: "Forbidden: insufficient role to create cases" }, 403);
+    }
+
+    // Enforce approved clearance profile before permitting screening persistence or case lookup
+    const { data: existingProfile, error: profileError } = await supabaseAdmin
+      .from("profiles")
+      .select("id, status")
+      .eq("id", caller.id)
+      .maybeSingle();
+
+    if (profileError) {
+      return respond({ error: "Failed to verify operator clearance profile" }, 500);
+    }
+    if (!existingProfile || existingProfile.status !== "approved") {
+      return respond({ error: "Forbidden: active clearance approval required" }, 403);
     }
 
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {
-      return jsonResponse({ error: "Invalid JSON payload" }, 400);
+      return respond({ error: "Invalid JSON payload" }, 400);
     }
 
     const caseCode = typeof body.caseCode === "string" ? body.caseCode.trim() : "";
     if (!CASE_CODE_REGEX.test(caseCode)) {
-      return jsonResponse({ error: "Invalid caseCode format" }, 400);
+      return respond({ error: "Invalid caseCode format" }, 400);
     }
 
     const result = body.result;
     if (!result || typeof result !== "object") {
-      return jsonResponse({ error: "Missing pipeline result payload" }, 400);
+      return respond({ error: "Missing pipeline result payload" }, 400);
     }
 
     const storageKey =
@@ -104,10 +140,10 @@ Deno.serve(async (req: Request) => {
         : null;
     if (storageKey) {
       if (storageKey.includes("..") || storageKey.startsWith("/")) {
-        return jsonResponse({ error: "Invalid storageKey path" }, 400);
+        return respond({ error: "Invalid storageKey path" }, 400);
       }
       if (!isSupervisorOrAdmin && !storageKey.startsWith(`${caller.id}/`)) {
-        return jsonResponse({ error: "Forbidden: storageKey must belong to authenticated user" }, 403);
+        return respond({ error: "Forbidden: storageKey must belong to authenticated user" }, 403);
       }
     }
 
@@ -125,7 +161,7 @@ Deno.serve(async (req: Request) => {
 
     if (existingCase?.id) {
       if (existingCase.created_by !== caller.id && !isSupervisorOrAdmin) {
-        return jsonResponse({ error: "Case code already exists" }, 409);
+        return respond({ error: "Case code already exists" }, 409);
       }
       const { data: existingDoc } = await supabaseAdmin
         .from("documents")
@@ -142,7 +178,7 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
 
       if (!processingRunId || existingDoc?.processing_run_id === processingRunId) {
-        return jsonResponse(
+        return respond(
           {
             caseId: existingCase.id,
             caseCode,
@@ -154,27 +190,7 @@ Deno.serve(async (req: Request) => {
           200
         );
       }
-      return jsonResponse({ error: "Case code conflict with different processing run" }, 409);
-    }
-
-    // Ensure profile exists for created_by FK without mutating existing profile or roles
-    const { data: existingProfile } = await supabaseAdmin
-      .from("profiles")
-      .select("id")
-      .eq("id", caller.id)
-      .maybeSingle();
-
-    if (!existingProfile) {
-      const displayName =
-        (typeof caller.user_metadata?.display_name === "string" && caller.user_metadata.display_name) ||
-        (caller.email ? caller.email.split("@")[0] : "Officer");
-      await supabaseAdmin.from("profiles").insert([
-        {
-          id: caller.id,
-          display_name: displayName,
-          status: "approved",
-        },
-      ]);
+      return respond({ error: "Case code conflict with different processing run" }, 409);
     }
 
     const rawRiskLevel = typeof result.risk?.level === "string" ? result.risk.level.toUpperCase() : "MEDIUM";
@@ -216,8 +232,14 @@ Deno.serve(async (req: Request) => {
 
     const storageBucket = typeof body.storageBucket === "string" ? body.storageBucket.trim() : null;
     const storageUrl = typeof body.storageUrl === "string" ? body.storageUrl.trim() : null;
-    const mimeType = typeof body.mime === "string" ? body.mime.trim() : null;
+    const mimeType = typeof body.mime === "string" ? body.mime.trim().toLowerCase() : null;
     const fileSizeBytes = typeof body.fileSizeBytes === "number" ? Math.round(body.fileSizeBytes) : null;
+    if (mimeType && !ALLOWED_UPLOAD_MIMES.has(mimeType)) {
+      return respond({ error: `Unsupported upload MIME type: ${mimeType}` }, 400);
+    }
+    if (fileSizeBytes !== null && (fileSizeBytes <= 0 || fileSizeBytes > MAX_UPLOAD_BYTES)) {
+      return respond({ error: "File size must be between 1 byte and 20 MB" }, 400);
+    }
     const imageWidth = typeof body.imageWidth === "number" ? Math.round(body.imageWidth) : null;
     const imageHeight = typeof body.imageHeight === "number" ? Math.round(body.imageHeight) : null;
     const isDemo = Boolean(body.isDemo) && effectiveRoles.includes("admin");
@@ -247,7 +269,7 @@ Deno.serve(async (req: Request) => {
       .single();
 
     if (caseError || !caseRow?.id) {
-      return jsonResponse({ error: caseError?.message ?? "Failed to create case" }, 500);
+      return respond({ error: caseError?.message ?? "Failed to create case" }, 500);
     }
 
     const caseId = caseRow.id;
@@ -283,7 +305,7 @@ Deno.serve(async (req: Request) => {
 
     if (docError || !docRow?.id) {
       await supabaseAdmin.from("cases").delete().eq("id", caseId);
-      return jsonResponse({ error: docError?.message ?? "Failed to persist document metadata" }, 500);
+      return respond({ error: docError?.message ?? "Failed to persist document metadata" }, 500);
     }
 
     const documentId = docRow.id;
@@ -596,7 +618,7 @@ Deno.serve(async (req: Request) => {
       reportId = reportRow.id;
     }
 
-    return jsonResponse(
+    return respond(
       {
         caseId,
         caseCode,
@@ -611,6 +633,6 @@ Deno.serve(async (req: Request) => {
     );
   } catch (err) {
     console.error("[create-screening-case] Unhandled error:", err);
-    return jsonResponse({ error: err instanceof Error ? err.message : "Internal server error" }, 500);
+    return respond({ error: err instanceof Error ? err.message : "Internal server error" }, 500);
   }
 });

@@ -1,0 +1,116 @@
+name: TRUSTGATE AI — Controlled Production Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      smoke_test_url:
+        description: "Public deployment URL for post-release smoke check (optional)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-production
+  cancel-in-progress: false
+
+jobs:
+  verify_and_build:
+    name: Build, Typecheck, Unit Tests & Security Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Install Pinned Dependencies
+        run: npm ci
+
+      - name: TypeScript & Lint Verification
+        run: npx tsc -b --pretty false
+
+      - name: Unit & Security Test Suite
+        run: npx vitest run
+
+      - name: Repository & Bundle Security Check
+        run: npm run security:check
+
+      - name: Production Vite Build
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: npm run build
+
+      - name: Verify Zero Secret Leakage in Production Bundle
+        run: |
+          if grep -rnE "sb_secret_|ik_[A-Za-z0-9]{16,}" dist/; then
+            echo "ERROR: Sensitive secret pattern detected in built assets"
+            exit 1
+          fi
+
+      - name: Record Build Manifest
+        run: |
+          echo "commit_sha=${GITHUB_SHA}" >> release-manifest.txt
+          echo "ref=${GITHUB_REF}" >> release-manifest.txt
+          find dist -type f -exec sha256sum {} + | sort >> release-manifest.txt
+
+      - name: Upload Verified Production Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: trustgate-dist-${{ github.sha }}
+          path: |
+            dist/
+            release-manifest.txt
+          retention-days: 30
+
+  authorize_and_deploy:
+    name: Production Approval Gate & Smoke Verification
+    needs: verify_and_build
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - name: Download Verified Production Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: trustgate-dist-${{ github.sha }}
+          path: release-bundle/
+
+      - name: Check Authorized Hosting Token Presence
+        id: host_check
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          INSFORGE_API_KEY: ${{ secrets.INSFORGE_API_KEY }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] && [ -z "$CLOUDFLARE_API_TOKEN" ] && [ -z "$INSFORGE_API_KEY" ]; then
+            echo "No authorized hosting deployment token configured in GitHub Environment 'production'. Artifact verified and staged for manual or token-configured release."
+            echo "deploy_ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy_ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Post-Deploy Route & Supabase Smoke Verification
+        if: ${{ inputs.smoke_test_url != '' }}
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+        run: |
+          BASE_URL="${{ inputs.smoke_test_url }}"
+          BASE_URL="${BASE_URL%/}"
+          for route in "/" "/datasets" "/login" "/register" "/screening" "/cases"; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "${BASE_URL}${route}")
+            echo "${BASE_URL}${route} -> HTTP ${code}"
+            if [ "$code" != "200" ]; then
+              echo "Smoke check failed for ${route}"
+              exit 1
+            fi
+          done

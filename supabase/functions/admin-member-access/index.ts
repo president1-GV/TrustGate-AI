@@ -1,44 +1,64 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
+const STATIC_CORS_HEADERS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  Vary: "Origin",
 };
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const configured = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const reqOrigin = req.headers.get("Origin") ?? "";
+  const allowOrigin =
+    configured.length === 0
+      ? "*"
+      : configured.includes(reqOrigin)
+      ? reqOrigin
+      : configured[0];
+  return {
+    ...STATIC_CORS_HEADERS,
+    "Access-Control-Allow-Origin": allowOrigin,
+  };
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_ROLES = new Set(["officer", "supervisor", "admin", "analyst"]);
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string> = { "Access-Control-Allow-Origin": "*", ...STATIC_CORS_HEADERS }): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      ...CORS_HEADERS,
+      ...corsHeaders,
       "Content-Type": "application/json",
     },
   });
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const respond = (body: unknown, status = 200) => jsonResponse(body, status, corsHeaders);
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: CORS_HEADERS });
+    return new Response("ok", { headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
+    return respond({ error: "Method not allowed" }, 405);
   }
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     if (!supabaseUrl || !serviceRoleKey) {
-      return jsonResponse({ error: "Server configuration missing" }, 500);
+      return respond({ error: "Server configuration missing" }, 500);
     }
 
     const authHeader = req.headers.get("Authorization") ?? "";
     if (!authHeader.startsWith("Bearer ")) {
-      return jsonResponse({ error: "Missing or invalid Authorization header" }, 401);
+      return respond({ error: "Missing or invalid Authorization header" }, 401);
     }
 
     const token = authHeader.slice(7).trim();
@@ -48,7 +68,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: authError } = await supabaseAdmin.auth.getUser(token);
     if (authError || !userData?.user) {
-      return jsonResponse({ error: "Unauthorized session" }, 401);
+      return respond({ error: "Unauthorized session" }, 401);
     }
     const caller = userData.user;
 
@@ -58,7 +78,7 @@ Deno.serve(async (req: Request) => {
       .eq("user_id", caller.id);
 
     if (roleError) {
-      return jsonResponse({ error: "Failed to verify caller role" }, 500);
+      return respond({ error: "Failed to verify caller role" }, 500);
     }
 
     const roles = (roleRows ?? [])
@@ -68,12 +88,22 @@ Deno.serve(async (req: Request) => {
       .filter((n): n is string => Boolean(n));
 
     if (!roles.includes("admin")) {
-      return jsonResponse({ error: "Forbidden: admin role required" }, 403);
+      return respond({ error: "Forbidden: admin role required" }, 403);
+    }
+
+    const { data: callerProfile } = await supabaseAdmin
+      .from("profiles")
+      .select("status")
+      .eq("id", caller.id)
+      .maybeSingle();
+
+    if (!callerProfile || callerProfile.status !== "approved") {
+      return respond({ error: "Forbidden: active administrator approval required" }, 403);
     }
 
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {
-      return jsonResponse({ error: "Invalid JSON payload" }, 400);
+      return respond({ error: "Invalid JSON payload" }, 400);
     }
 
     const action = typeof body.action === "string" ? body.action.trim().toLowerCase() : "";
@@ -85,10 +115,10 @@ Deno.serve(async (req: Request) => {
         : null;
 
     if (!["admit", "deny"].includes(action)) {
-      return jsonResponse({ error: "Invalid action: expected 'admit' or 'deny'" }, 400);
+      return respond({ error: "Invalid action: expected 'admit' or 'deny'" }, 400);
     }
     if (!UUID_REGEX.test(requestId)) {
-      return jsonResponse({ error: "Invalid requestId UUID" }, 400);
+      return respond({ error: "Invalid requestId UUID" }, 400);
     }
 
     const { data: existingReq, error: fetchError } = await supabaseAdmin
@@ -98,14 +128,14 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (fetchError) {
-      return jsonResponse({ error: "Database lookup failed" }, 500);
+      return respond({ error: "Database lookup failed" }, 500);
     }
     if (!existingReq) {
-      return jsonResponse({ error: "Authorization request not found" }, 404);
+      return respond({ error: "Authorization request not found" }, 404);
     }
 
     if (action === "deny" && existingReq.user_id === caller.id) {
-      return jsonResponse({ error: "Administrators cannot deny their own active account" }, 400);
+      return respond({ error: "Administrators cannot deny their own active account" }, 400);
     }
 
     const now = new Date().toISOString();
@@ -128,7 +158,7 @@ Deno.serve(async (req: Request) => {
       .single();
 
     if (updateReqError || !updatedReq) {
-      return jsonResponse({ error: updateReqError?.message ?? "Failed to update request" }, 500);
+      return respond({ error: updateReqError?.message ?? "Failed to update request" }, 500);
     }
 
     if (existingReq.user_id) {
@@ -179,9 +209,9 @@ Deno.serve(async (req: Request) => {
       },
     ]);
 
-    return jsonResponse({ success: true, request: updatedReq }, 200);
+    return respond({ success: true, request: updatedReq }, 200);
   } catch (err) {
     console.error("[admin-member-access] Unhandled error:", err);
-    return jsonResponse({ error: err instanceof Error ? err.message : "Internal server error" }, 500);
+    return respond({ error: err instanceof Error ? err.message : "Internal server error" }, 500);
   }
 });
