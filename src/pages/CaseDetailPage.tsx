@@ -59,7 +59,7 @@ import { Textarea } from "@/components/ui/Textarea";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/Alert";
 import { DocumentViewer } from "@/components/screening/DocumentViewer";
 import { createDocumentProvenance } from "@/lib/provenance";
-import { fetchSecureBlobUrl } from "@/lib/insforge";
+import { fetchSecureBlobUrl } from "@/lib/supabase";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
 import { validateRiskOverrideRequest } from "@/lib/security";
 import {
@@ -484,8 +484,8 @@ export function CaseDetailPage() {
 
   React.useEffect(() => {
     let active = true;
-    if (doc?.storage_bucket && doc?.storage_key) {
-      fetchSecureBlobUrl(doc.storage_bucket, doc.storage_key)
+    if (doc?.storage_key) {
+      fetchSecureBlobUrl(doc.storage_bucket || "screening-documents", doc.storage_key)
         .then((url) => {
           if (active) setSecureDocUrl(url);
         })

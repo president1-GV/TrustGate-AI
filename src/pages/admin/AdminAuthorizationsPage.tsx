@@ -53,7 +53,7 @@ export function AdminAuthorizationsPage() {
     refetchInterval: 2000, // Real-time poll every 2 seconds
   });
 
-  // Listen to live database events via InsForge Realtime WebSocket
+  // Listen to live database events via Supabase Realtime WebSocket
   React.useEffect(() => {
     const unsub = subscribeToAccessRequests(() => {
       queryClient.invalidateQueries({ queryKey: ["admin-member-access-requests"] });

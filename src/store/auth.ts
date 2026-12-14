@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AppRole } from "@/lib/insforge";
+import type { AppRole } from "@/lib/supabase";
 
 interface AuthState {
   loading: boolean;

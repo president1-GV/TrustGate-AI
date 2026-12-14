@@ -20,10 +20,10 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Separator } from "@/components/ui/Separator";
-import { insforge } from "@/lib/insforge";
+import { supabase, ensureAuthenticatedClient } from "@/lib/supabase";
 import { formatDate } from "@/lib/utils";
 
-interface UserProfile {
+export interface UserProfile {
   id: string;
   display_name: string | null;
   badge_id: string | null;
@@ -33,23 +33,42 @@ interface UserProfile {
   roles: { name: string }[];
 }
 
-async function fetchUsers(): Promise<UserProfile[]> {
-  const { data, error } = await insforge.database
-    .from("profiles")
-    .select(
-      "id,display_name,badge_id,station,team,created_at,roles:user_roles(role:roles(name))"
-    )
-    .order("created_at", { ascending: false });
-  if (error) throw error;
-  return ((data ?? []) as any[]).map((u) => ({
+export function mergeUsersWithRoles(
+  profiles: Array<Omit<UserProfile, "roles">>,
+  userRoles: Array<{ user_id?: string | null; role?: { name?: string } | Array<{ name?: string }> | null }>
+): UserProfile[] {
+  const roleMap = new Map<string, { name: string }[]>();
+  for (const row of userRoles) {
+    if (!row?.user_id) continue;
+    const roleObj = Array.isArray(row.role) ? row.role[0] : row.role;
+    if (!roleObj?.name) continue;
+    const existing = roleMap.get(row.user_id) ?? [];
+    if (!existing.some((r) => r.name === roleObj.name)) {
+      existing.push({ name: roleObj.name });
+    }
+    roleMap.set(row.user_id, existing);
+  }
+  return profiles.map((u) => ({
     ...u,
-    roles: (Array.isArray(u.roles) ? u.roles : [])
-      .map((r: any) => {
-        const role = Array.isArray(r.role) ? r.role[0] : r.role;
-        return role ? { name: role.name } : null;
-      })
-      .filter(Boolean),
+    roles: roleMap.get(u.id) ?? [],
   }));
+}
+
+export async function fetchUsers(): Promise<UserProfile[]> {
+  await ensureAuthenticatedClient().catch(() => null);
+  const [profilesRes, rolesRes] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("id,display_name,badge_id,station,team,created_at")
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("user_roles")
+      .select("user_id,role:roles(name)"),
+  ]);
+  if (profilesRes.error) throw profilesRes.error;
+  const profiles = (profilesRes.data ?? []) as Array<Omit<UserProfile, "roles">>;
+  const userRoles = rolesRes.error ? [] : ((rolesRes.data ?? []) as any[]);
+  return mergeUsersWithRoles(profiles, userRoles);
 }
 
 function roleBadge(roles: { name: string }[]) {
@@ -58,6 +77,8 @@ function roleBadge(roles: { name: string }[]) {
     return <Badge variant="high">Admin</Badge>;
   if (names.includes("supervisor"))
     return <Badge variant="warning">Supervisor</Badge>;
+  if (names.includes("analyst"))
+    return <Badge variant="medium">Analyst</Badge>;
   return <Badge variant="default">Officer</Badge>;
 }
 

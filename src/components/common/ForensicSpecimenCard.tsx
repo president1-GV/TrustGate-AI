@@ -66,7 +66,7 @@ export function ForensicSpecimenCard({
       } catch {}
     }
 
-    // 2. Check InsForge secure signed/downloaded URL (fresh live blob URL from fetchSecureBlobUrl)
+    // 2. Check Supabase secure signed/downloaded URL (fresh live blob URL from fetchSecureBlobUrl)
     if (secureDocUrl && !list.includes(secureDocUrl)) {
       list.push(secureDocUrl);
     }

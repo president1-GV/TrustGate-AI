@@ -54,7 +54,7 @@ import {
   type CaseStatus,
   type DatabaseIdentityCheckResult,
 } from "@/lib/db";
-import { genCaseCode, uploadScreeningDocument } from "@/lib/insforge";
+import { genCaseCode, uploadScreeningDocument } from "@/lib/supabase";
 import { registerUserScannedSpecimen } from "@/lib/specimenResolver";
 import { validateUploadedFile, sanitizeErrorMessage, resolveValidActorId } from "@/lib/security";
 import {

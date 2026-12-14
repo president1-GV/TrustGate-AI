@@ -1,44 +1,33 @@
-const https = require('https');
-const fs = require('fs');
-const path = require('path');
+const dns = require("dns").promises;
+const https = require("https");
 
-const ROOT_DIR = path.resolve(__dirname, '..');
-const proj = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, '.insforge', 'project.json'), 'utf8'));
+const TARGET_HOST = "i8yy29ec.insforge.site";
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || "https://alpqjoebpzvllhjfbfqo.supabase.co";
 
-function req(method, endpoint) {
-  return new Promise((resolve, reject) => {
-    const url = new URL(endpoint.startsWith('http') ? endpoint : `${proj.oss_host}${endpoint}`);
-    const options = {
-      method,
-      hostname: url.hostname,
-      port: 443,
-      path: url.pathname + url.search,
-      headers: {
-        'Authorization': `Bearer ${proj.api_key}`,
-        'Content-Type': 'application/json'
-      }
-    };
-    const r = https.request(options, (res) => {
-      let data = '';
-      res.on('data', c => data += c);
-      res.on('end', () => {
-        try {
-          resolve({ status: res.statusCode, data: JSON.parse(data) });
-        } catch {
-          resolve({ status: res.statusCode, raw: data });
-        }
-      });
+function httpCheck(urlStr) {
+  return new Promise((resolve) => {
+    const req = https.get(urlStr, (res) => {
+      resolve({ status: res.statusCode });
+      res.resume();
     });
-    r.on('error', reject);
-    r.end();
+    req.on("error", (err) => resolve({ error: err.message }));
   });
 }
 
 async function check() {
-  console.log('Checking recent deployments...');
-  const res = await req('GET', '/api/deployments');
-  console.log('Deployments status:', res.status);
-  console.log('Deployments response:', JSON.stringify(res.data, null, 2));
+  console.log("--- DNS & Backend Deployment Diagnostics ---");
+  try {
+    const addrs = await dns.lookup(TARGET_HOST, { all: true });
+    console.log(`[PASS] ${TARGET_HOST} DNS resolved:`, addrs);
+  } catch (err) {
+    console.log(`[BLOCKED] ${TARGET_HOST} DNS resolution failed (${err.code || err.message})`);
+  }
+
+  const siteRes = await httpCheck(`https://${TARGET_HOST}/`);
+  console.log(`HTTPS GET https://${TARGET_HOST}/ ->`, siteRes);
+
+  const sbRes = await httpCheck(`${SUPABASE_URL}/auth/v1/health`);
+  console.log(`Supabase Auth Health (${SUPABASE_URL}/auth/v1/health) ->`, sbRes);
 }
 
 check();

@@ -12,7 +12,7 @@
  * - Silent AI model version tampering
  */
 
-import { insforge, ensureAuthenticatedClient } from "@/lib/insforge";
+import { supabase, ensureAuthenticatedClient } from "@/lib/supabase";
 import { computeSha256 } from "@/lib/provenance";
 import { canonicalizeJson } from "./canonicalize";
 import { verifyManifestSignature } from "./signing";
@@ -53,7 +53,7 @@ export class IndependentVerificationEngine {
     // 2. Fetch live case and document records from database
     await ensureAuthenticatedClient();
 
-    const { data: caseRow, error: caseErr } = await insforge.database
+    const { data: caseRow, error: caseErr } = await supabase
       .from("cases")
       .select("id, case_code, document_type, country_code, priority, is_demo, risk_score, risk_level, officer_decision, ai_risk_score")
       .eq("id", caseId)
@@ -74,7 +74,7 @@ export class IndependentVerificationEngine {
       };
     }
 
-    const { data: docRow } = await insforge.database
+    const { data: docRow } = await supabase
       .from("documents")
       .select("id, document_hash, processing_run_id, file_size_bytes, mime_type")
       .eq("case_id", caseId)
@@ -118,7 +118,7 @@ export class IndependentVerificationEngine {
       },
       verdict: {
         risk_score: caseRow.risk_score ?? anchor.canonical_manifest.verdict.risk_score,
-        risk_level: caseRow.risk_level ?? anchor.canonical_manifest.verdict.risk_level,
+        risk_level: (caseRow.risk_level ?? anchor.canonical_manifest.verdict.risk_level) as "LOW" | "MEDIUM" | "HIGH",
         final_decision: anchor.canonical_manifest.verdict.final_decision,
         ai_confidence: anchor.canonical_manifest.verdict.ai_confidence,
         verdict_hash: reconstructedVerdictHash,

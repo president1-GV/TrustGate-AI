@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { insforge } from "@/lib/insforge";
+import { supabase } from "@/lib/supabase";
 import { listAuditLogsOffline } from "@/lib/offlineDb";
 import { cn, formatTimeAgo, formatDate } from "@/lib/utils";
 
@@ -44,9 +44,9 @@ const VERIFIED_SECURITY_CHECKS: SecurityCheckCategory[] = [
     score: 10,
     maxScore: 10,
     status: "VERIFIED",
-    evidence: "InsForge Auth JWT verification, 12-char minimum password policy with complexity.",
+    evidence: "Supabase Auth JWT verification, 12-char minimum password policy with complexity.",
     items: [
-      { label: "InsForge JWT Authentication", status: "PASS", detail: "Server-side token verification with auto-refresh." },
+      { label: "Supabase JWT Authentication", status: "PASS", detail: "Server-side token verification with auto-refresh." },
       { label: "Password Complexity Policy", status: "PASS", detail: "Enforced 12+ chars, uppercase, lowercase, numbers, special characters." },
       { label: "Session Invalidation", status: "PASS", detail: "Server-side token revocation on logout." },
       { label: "Credential Protection", status: "PASS", detail: "Zero tokens or passwords stored in localStorage or URL parameters." },
@@ -130,7 +130,7 @@ const VERIFIED_SECURITY_CHECKS: SecurityCheckCategory[] = [
     status: "VERIFIED",
     evidence: "Production headers configured in vercel.json: CSP, HSTS, X-Frame-Options, X-Content-Type-Options.",
     items: [
-      { label: "Content Security Policy (CSP)", status: "PASS", detail: "Strict connect-src to InsForge API, restricted object-src, frame-ancestors: none." },
+      { label: "Content Security Policy (CSP)", status: "PASS", detail: "Strict connect-src to Supabase API, restricted object-src, frame-ancestors: none." },
       { label: "Strict-Transport-Security", status: "PASS", detail: "max-age=63072000 (2 years) with subdomains and preload." },
       { label: "Frame & MIME Sniffing Protection", status: "PASS", detail: "X-Frame-Options: DENY, X-Content-Type-Options: nosniff." },
       { label: "Referrer & Permissions Policy", status: "PASS", detail: "strict-origin-when-cross-origin, restricted hardware permissions." },
@@ -155,12 +155,12 @@ export function SecurityPage() {
   const [activeTab, setActiveTab] = useState<"posture" | "events" | "policies">("posture");
 
 
-  // Fetch real audit logs from InsForge
+  // Fetch real audit logs from Supabase
   const { data: auditEvents, isLoading: loadingAudits, refetch } = useQuery({
     queryKey: ["security-audit-events"],
     queryFn: async () => {
       try {
-        const { data, error } = await insforge.database
+        const { data, error } = await supabase
           .from("audit_logs")
           .select("id,action,event_type,actor_id,result,case_id,metadata,created_at")
           .order("created_at", { ascending: false })

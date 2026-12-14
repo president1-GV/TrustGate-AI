@@ -6,7 +6,7 @@
  * and seals them into a verifiable Merkle root hash.
  */
 
-import { insforge } from "@/lib/insforge";
+import { supabase } from "@/lib/supabase";
 import { computeSha256 } from "@/lib/provenance";
 import { MerkleTree } from "./merkle";
 import type { ModelSnapshot } from "./types";
@@ -62,7 +62,7 @@ export class ModelManifestService {
    */
   public static async getActiveModels(): Promise<ModelSnapshot[]> {
     try {
-      const { data, error } = await insforge.database
+      const { data, error } = await supabase
         .from("model_versions")
         .select("key, version, weights_hash")
         .order("key", { ascending: true });

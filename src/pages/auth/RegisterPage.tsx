@@ -6,6 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, Loader2, ArrowLeft, Lock, ShieldCheck, Sun, Moon } from "lucide-react";
 import { useAuth, useAuthStore } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
+import { passwordPolicySchema, PASSWORD_REQUIREMENTS_HINT } from "@/lib/passwordPolicy";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -16,8 +17,8 @@ const registerSchema = z
     name: z.string().min(2, "Name must be at least 2 characters"),
     badge_id: z.string().optional(),
     email: z.string().email("Please enter a valid email address"),
-    password: z.string().min(8, "Password must be at least 8 characters"),
-    confirm: z.string().min(8, "Please confirm your password"),
+    password: passwordPolicySchema,
+    confirm: z.string().min(1, "Please confirm your password"),
   })
   .refine((d) => d.password === d.confirm, {
     message: "Passwords do not match",
@@ -178,7 +179,7 @@ export function RegisterPage() {
                 <Input
                   id="password"
                   type={showPass ? "text" : "password"}
-                  placeholder="Min. 8 characters"
+                  placeholder={PASSWORD_REQUIREMENTS_HINT}
                   className="h-10 text-sm pr-9 border-slate-300 dark:border-ink-border focus:border-signal-blue"
                   autoComplete="new-password"
                   {...register("password")}

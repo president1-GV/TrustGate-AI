@@ -1,4 +1,4 @@
-import { insforge } from "./insforge";
+import { supabase } from "./supabase";
 import trainedWeights from "@/ai/models/trustgate_forensicnet_weights.json";
 void trainedWeights;
 
@@ -769,11 +769,11 @@ export async function getAuthenticArchetypeSample(archetypeId: string): Promise<
 }
 
 /**
- * Connect to real-time live cases from the InsForge database for engine testing.
+ * Connect to real-time live cases from the Supabase database for engine testing.
  */
 export async function fetchRealTimeCasesForTesting(): Promise<RealtimeLiveCase[]> {
   try {
-    const { data: casesData, error: casesErr } = await insforge.database
+    const { data: casesData, error: casesErr } = await supabase
       .from("cases")
       .select("id, case_code, created_at, document_type, country_code, status, risk_score")
       .order("created_at", { ascending: false })
@@ -784,11 +784,11 @@ export async function fetchRealTimeCasesForTesting(): Promise<RealtimeLiveCase[]
     const caseIds = casesData.map((c: any) => c.id);
 
     const [docsRes, mrzRes, ocrRes, tampRes, faceRes] = await Promise.all([
-      insforge.database.from("documents").select("id, case_id, document_type, country_code, image_width, image_height").in("case_id", caseIds),
-      insforge.database.from("mrz_results").select("id, document_id, raw_lines, present, document_number, date_of_birth, expiry_date, nationality"),
-      insforge.database.from("ocr_fields").select("id, ocr_result_id, field_name, field_value"),
-      insforge.database.from("tampering_results").select("id, document_id, probability, confidence"),
-      insforge.database.from("face_results").select("id, document_id, detected, quality"),
+      supabase.from("documents").select("id, case_id, document_type, country_code, image_width, image_height").in("case_id", caseIds),
+      supabase.from("mrz_results").select("id, document_id, raw_lines, present, document_number, date_of_birth, expiry_date, nationality"),
+      supabase.from("ocr_fields").select("id, ocr_result_id, field_name, field_value"),
+      supabase.from("tampering_results").select("id, document_id, probability, confidence"),
+      supabase.from("face_results").select("id, document_id, detected, quality"),
     ]);
 
     const docs = docsRes.data || [];

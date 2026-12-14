@@ -29,7 +29,8 @@ import { Separator } from "@/components/ui/Separator";
 import { useAuth, useAuthStore } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 import { resolveUserBatchId } from "@/lib/personaBadges";
-import { insforge } from "@/lib/insforge";
+import { supabase, SUPABASE_URL } from "@/lib/supabase";
+import { validatePasswordPolicy, PASSWORD_REQUIREMENTS_HINT } from "@/lib/passwordPolicy";
 import { sweepExpiredCasesOffline } from "@/lib/offlineDb";
 import { cn } from "@/lib/utils";
 
@@ -188,7 +189,7 @@ export function SettingsPage() {
 
   React.useEffect(() => {
     Promise.resolve(
-      insforge.database
+      supabase
         .from("settings")
         .select("value")
         .eq("key", "session_timeout_mins")
@@ -206,7 +207,7 @@ export function SettingsPage() {
 
     // Fetch persisted retention policy
     Promise.resolve(
-      insforge.database
+      supabase
         .from("settings")
         .select("value")
         .eq("key", "retention_policy")
@@ -233,7 +234,7 @@ export function SettingsPage() {
 
     // Fetch persisted audit settings
     Promise.resolve(
-      insforge.database
+      supabase
         .from("settings")
         .select("value")
         .eq("key", "audit_settings")
@@ -262,9 +263,9 @@ export function SettingsPage() {
       const mins = parseInt(sessionTimeoutMins, 10);
       localStorage.setItem("tg_session_timeout_mins", String(mins));
       window.dispatchEvent(new CustomEvent("tg:session_timeout_changed", { detail: mins }));
-      await insforge.database
+      await supabase
         .from("settings")
-        .upsert({ key: "session_timeout_mins", value: mins } as any);
+        .upsert({ key: "session_timeout_mins", value: mins } as any, { onConflict: "key" });
       setSessionSavedMsg(`Session inactivity timeout saved (${mins === 0 ? "Disabled" : mins + " mins"}).`);
       setTimeout(() => setSessionSavedMsg(null), 3000);
     } catch {
@@ -289,7 +290,7 @@ export function SettingsPage() {
       );
 
       try {
-        await insforge.database.from("settings").upsert({
+        await supabase.from("settings").upsert({
           key: "audit_settings",
           value: {
             log_ai_overrides: logAiOverrides,
@@ -297,7 +298,7 @@ export function SettingsPage() {
             log_auth_events: logAuthEvents,
             verbose_pipeline_logging: verbosePipelineLogging,
           },
-        } as any);
+        } as any, { onConflict: "key" });
       } catch {
         // Safe local persistence fallback
       }
@@ -331,18 +332,15 @@ export function SettingsPage() {
 
       try {
         await Promise.all([
-          insforge.database.from("settings").upsert({
-            key: "retention_days",
-            value: days,
-          } as any),
-          insforge.database.from("settings").upsert({
+          supabase.from("settings").upsert({ key: "retention_days", value: days } as any, { onConflict: "key" }),
+          supabase.from("settings").upsert({
             key: "retention_policy",
             value: {
               retention_days: days,
               auto_delete_expired: autoDeleteExpired,
               retain_demo_cases: retainDemoCases,
             },
-          } as any),
+          } as any, { onConflict: "key" }),
         ]);
       } catch (err) {
         console.warn("[TrustGate] Saved retention policy to local storage:", err);
@@ -374,7 +372,7 @@ export function SettingsPage() {
 
       // 1. Check remote database
       try {
-        let q = insforge.database
+        let q = supabase
           .from("cases")
           .select("id,case_code,created_at,is_demo")
           .lt("created_at", cutoffIso);
@@ -388,7 +386,7 @@ export function SettingsPage() {
 
         if (expiredCases.length > 0 && autoDeleteExpired) {
           for (const c of expiredCases) {
-            await insforge.database.from("cases").delete().eq("id", c.id);
+            await supabase.from("cases").delete().eq("id", c.id);
             purgedCount++;
           }
         }
@@ -412,9 +410,9 @@ export function SettingsPage() {
 
       // 3. Log to audit log
       try {
-        await insforge.database.from("audit_logs").insert([
+        await supabase.from("audit_logs").insert([
           {
-            actor_id: user?.id ?? "06d9077b-2a97-460e-b6ed-38d6a16581c3",
+            actor_id: user?.id,
             action: "RETENTION_SWEEP_EXECUTED",
             event_type: "system.retention_cleanup",
             result: "SUCCESS",
@@ -460,8 +458,9 @@ export function SettingsPage() {
       setPwdMsg({ ok: false, text: "Passwords do not match." });
       return;
     }
-    if (newPassword.length < 8) {
-      setPwdMsg({ ok: false, text: "Password must be at least 8 characters." });
+    const policyErr = validatePasswordPolicy(newPassword);
+    if (policyErr) {
+      setPwdMsg({ ok: false, text: policyErr });
       return;
     }
     setPwdSaving(true);
@@ -496,10 +495,10 @@ export function SettingsPage() {
       const trimmedStation = station.trim();
       const trimmedTeam = team.trim();
 
-      // Persist to InsForge database profiles table if user is in database
-      if (user.id && user.id !== "field-officer-airgap-01") {
+      // Persist to Supabase database profiles table
+      if (user.id && /^[0-9a-f-]{36}$/i.test(user.id)) {
         try {
-          await insforge.database
+          await supabase
             .from("profiles")
             .update({
               display_name: trimmedName,
@@ -541,7 +540,7 @@ export function SettingsPage() {
   };
 
   function handleSave(sec: SectionId) {
-    // In a real app, each section would persist to InsForge profiles/settings table.
+    // Each section persists to Supabase profiles/settings table.
     // For the prototype, we show a success toast.
     setSavedSection(sec);
     setTimeout(() => setSavedSection(null), 2000);
@@ -716,7 +715,7 @@ export function SettingsPage() {
                       type="password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Minimum 8 characters"
+                      placeholder={PASSWORD_REQUIREMENTS_HINT}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -829,7 +828,7 @@ export function SettingsPage() {
                       checked={true}
                       onChange={() => {}}
                       label="Persist Session"
-                      description="Stay signed in across browser restarts while active. Managed by InsForge Auth."
+                      description="Stay signed in across browser restarts while active. Managed by Supabase Auth."
                     />
                     <ToggleSwitch
                       checked={true}
@@ -1128,11 +1127,11 @@ export function SettingsPage() {
               <CardContent className="pt-5 space-y-4">
                 <div className="grid gap-3">
                   {[
-                    { label: "API Base URL", value: import.meta.env.VITE_INSFORGE_URL ?? "https://i8yy29ec.us-east.insforge.app" },
+                    { label: "API Base URL", value: SUPABASE_URL },
                     { label: "App Version", value: "2.0.0 Enterprise" },
                     { label: "Deployment Standard", value: "ICAO-9303 Enterprise Border Security" },
-                    { label: "Database Backend", value: "InsForge / Postgres" },
-                    { label: "Auth Provider", value: "InsForge Auth" },
+                    { label: "Database Backend", value: "Supabase PostgreSQL 17" },
+                    { label: "Auth Provider", value: "Supabase Auth" },
                     { label: "TRUSTFUSION RISK ENGINE", value: "9-Stage Multi-Modal (MIDV-2020 & FaceForensics++)" },
                   ].map((item) => (
                     <div key={item.label} className="flex items-center justify-between rounded-lg border border-ink-border/60 bg-ink-card/30 px-4 py-2.5">

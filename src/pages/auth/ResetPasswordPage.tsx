@@ -5,6 +5,8 @@ import { z } from "zod";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, EyeOff, Loader2, CheckCircle2, AlertTriangle, ArrowLeft, Lock, ShieldCheck, Sun, Moon } from "lucide-react";
 import { useTheme } from "@/providers/ThemeProvider";
+import { supabase } from "@/lib/supabase";
+import { passwordPolicySchema, PASSWORD_REQUIREMENTS_HINT } from "@/lib/passwordPolicy";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -12,8 +14,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/Alert";
 
 const resetSchema = z
   .object({
-    password: z.string().min(8, "Password must be at least 8 characters"),
-    confirm: z.string().min(8, "Please confirm your password"),
+    email: z.string().optional(),
+    code: z.string().optional(),
+    password: passwordPolicySchema,
+    confirm: z.string().min(1, "Please confirm your password"),
   })
   .refine((d) => d.password === d.confirm, {
     message: "Passwords do not match",
@@ -26,8 +30,14 @@ export function ResetPasswordPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { theme, toggleTheme } = useTheme();
-  // InsForge sends ?otp=<code> or ?token=<code> in the reset link
-  const otp = params.get("otp") ?? params.get("token") ?? "";
+  const initialEmail = params.get("email") ?? "";
+  const urlTokenParam = params.get("token") ?? "";
+  const urlOtpParam = params.get("otp") ?? "";
+  const urlCodeParam = params.get("code") ?? "";
+  // A direct exchanged token (?token=... or >8 char non-numeric ?otp=...) skips OTP exchange
+  const directToken =
+    urlTokenParam || (urlOtpParam && !/^\d{4,8}$/.test(urlOtpParam) ? urlOtpParam : "");
+  const initialCode = urlCodeParam || (directToken ? "" : urlOtpParam);
 
   const [showPass, setShowPass] = React.useState(false);
   const [showConfirm, setShowConfirm] = React.useState(false);
@@ -40,56 +50,78 @@ export function ResetPasswordPage() {
     formState: { errors, isSubmitting },
   } = useForm<ResetForm>({
     resolver: zodResolver(resetSchema),
-    defaultValues: { password: "", confirm: "" },
+    defaultValues: { email: initialEmail, code: initialCode, password: "", confirm: "" },
   });
 
+  const [hasRecoverySession, setHasRecoverySession] = React.useState(Boolean(directToken || urlCodeParam));
+
+  React.useEffect(() => {
+    let active = true;
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (active && (event === "PASSWORD_RECOVERY" || session?.user)) {
+        setHasRecoverySession(true);
+      }
+    });
+    supabase.auth.getSession().then(({ data }) => {
+      if (active && data?.session?.user) {
+        setHasRecoverySession(true);
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+      listener?.subscription?.unsubscribe();
+    };
+  }, []);
+
   async function onSubmit(values: ResetForm) {
-    if (!otp) {
-      setErrorMsg("Reset token missing from URL. Please use the link from your email.");
-      return;
-    }
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `${import.meta.env.VITE_INSFORGE_URL ?? "https://i8yy29ec.us-east.insforge.app"}/auth/v1/verify`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            apikey: import.meta.env.VITE_INSFORGE_ANON_KEY ?? "",
-          },
-          body: JSON.stringify({ type: "recovery", token: otp }),
-        }
-      );
-      if (!res.ok) {
-        throw new Error("Invalid or expired reset token. Please request a new link.");
-      }
-      const data = (await res.json()) as { access_token?: string };
-      const token = data.access_token;
-      if (!token) throw new Error("Could not verify reset token.");
+      const { data: sessionData } = await supabase.auth.getSession();
+      const activeSession = sessionData?.session;
 
-      const updateRes = await fetch(
-        `${import.meta.env.VITE_INSFORGE_URL ?? "https://i8yy29ec.us-east.insforge.app"}/auth/v1/user`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            apikey: import.meta.env.VITE_INSFORGE_ANON_KEY ?? "",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ password: values.password }),
+      if (!activeSession && !directToken) {
+        if (urlCodeParam) {
+          const { error: codeErr } = await supabase.auth.exchangeCodeForSession(urlCodeParam);
+          if (codeErr) {
+            throw new Error(codeErr.message || "Invalid or expired reset link. Please request a new one.");
+          }
+        } else {
+          const email = values.email?.trim() ?? "";
+          const code = values.code?.trim() ?? "";
+          if (!email || !code) {
+            throw new Error(
+              "Please open the password reset link from your email, or enter your account email and 6-digit recovery code."
+            );
+          }
+          const { error: verifyError } = await supabase.auth.verifyOtp({
+            email,
+            token: code,
+            type: "recovery",
+          });
+          if (verifyError) {
+            throw new Error(
+              verifyError.message || "Invalid or expired reset code. Please request a new one."
+            );
+          }
         }
-      );
-      if (!updateRes.ok) {
-        throw new Error("Failed to update password. Please try again.");
       }
+
+      const { error: resetError } = await supabase.auth.updateUser({
+        password: values.password,
+      });
+      if (resetError) {
+        throw new Error(
+          resetError.message || "Failed to update password. Please request a new reset link and try again."
+        );
+      }
+
       setDone(true);
       setTimeout(() => navigate("/login", { replace: true }), 3000);
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : "Failed to reset password. Please request a new link.";
+          : "Failed to reset password. Please request a new link or code.";
       setErrorMsg(msg);
     }
   }
@@ -153,15 +185,14 @@ export function ResetPasswordPage() {
             </p>
           </div>
 
-          {!otp && (
-            <Alert variant="default" className="mb-5 border-amber-300 dark:border-amber-500/40 bg-amber-50/80 dark:bg-amber-500/10">
+          {!hasRecoverySession && (
+            <Alert variant="default" className="mb-5 border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10">
               <div className="flex items-start gap-3">
-                <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                <AlertTriangle className="h-5 w-5 text-sky-600 dark:text-sky-400 flex-shrink-0 mt-0.5" />
                 <div>
-                  <AlertTitle className="text-amber-900 dark:text-amber-300 text-xs font-bold">Missing reset token</AlertTitle>
-                  <AlertDescription className="text-amber-800/90 dark:text-slate-300 text-xs">
-                    Please use the full link from your reset email. If the link was
-                    corrupted, request a new one.
+                  <AlertTitle className="text-sky-900 dark:text-sky-300 text-xs font-bold">Verification code required</AlertTitle>
+                  <AlertDescription className="text-sky-800/90 dark:text-slate-300 text-xs">
+                    Open the recovery link sent to your email, or enter your official email and 6-digit verification code.
                   </AlertDescription>
                 </div>
               </div>
@@ -190,13 +221,41 @@ export function ResetPasswordPage() {
               )}
 
               <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+                {!hasRecoverySession && (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="email" className="text-xs font-semibold text-slate-800 dark:text-slate-200">Official email</Label>
+                      <Input
+                        id="email"
+                        type="email"
+                        placeholder="officer@trustgate.ai"
+                        autoComplete="email"
+                        className="h-10 text-sm border-slate-300 dark:border-ink-border focus:border-signal-blue"
+                        {...register("email")}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="code" className="text-xs font-semibold text-slate-800 dark:text-slate-200">6-digit reset code</Label>
+                      <Input
+                        id="code"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="123456"
+                        autoComplete="one-time-code"
+                        className="h-10 text-sm font-mono tracking-widest border-slate-300 dark:border-ink-border focus:border-signal-blue"
+                        {...register("code")}
+                      />
+                    </div>
+                  </>
+                )}
+
                 <div className="space-y-1.5">
                   <Label htmlFor="password" className="text-xs font-semibold text-slate-800 dark:text-slate-200">New password</Label>
                   <div className="relative">
                     <Input
                       id="password"
                       type={showPass ? "text" : "password"}
-                      placeholder="Min. 8 characters"
+                      placeholder={PASSWORD_REQUIREMENTS_HINT}
                       autoComplete="new-password"
                       className="h-10 text-sm pr-9 border-slate-300 dark:border-ink-border focus:border-signal-blue"
                       {...register("password")}
@@ -247,7 +306,7 @@ export function ResetPasswordPage() {
                   variant="primary"
                   size="lg"
                   className="w-full font-semibold shadow-xs h-11 text-sm mt-2"
-                  disabled={isSubmitting || !otp}
+                  disabled={isSubmitting}
                 >
                   {isSubmitting ? (
                     <>

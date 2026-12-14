@@ -4,7 +4,7 @@
  * 1. Typecheck & Lint (tsc -b)
  * 2. Automated Security Test Suite (vitest run)
  * 3. Repository Secrets Scanner (regex scan on source code)
- * 4. Security Configuration Check (vercel.json headers, insforge.toml, .gitignore)
+ * 4. Security Configuration Check (vercel.json headers, Supabase env, .gitignore)
  * 5. Production Build Verification (vite build)
  */
 
@@ -53,7 +53,8 @@ runStep("Repository Secret Scan", () => {
     /eyJhbGciOi[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+/, // Raw JWTs
     /(?:admin|root|password|passwd|secret)\s*[:=]\s*["'][A-Za-z0-9!@#$%^&*]{8,}["']/i, // Plaintext credentials
     /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/, // Private keys
-    /ik_[a-zA-Z0-9]{20,}/, // InsForge live API keys
+    /ik_[a-zA-Z0-9]{20,}/, // Legacy InsForge live API keys
+    /sb_secret_[A-Za-z0-9_-]{12,}/, // Supabase secret/service-role keys
   ];
 
   function scanDir(dir) {
@@ -84,6 +85,7 @@ runStep("Repository Secret Scan", () => {
 
   scanDir(path.join(ROOT, "src"));
   scanDir(path.join(ROOT, "scripts"));
+  scanDir(path.join(ROOT, "supabase"));
   scanDir(path.join(ROOT, "ai"));
 });
 

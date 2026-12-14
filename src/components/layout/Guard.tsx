@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useAuthStore } from "@/providers/AuthProvider";
-import { roleAtLeast, type AppRole } from "@/lib/insforge";
+import { roleAtLeast, type AppRole } from "@/lib/supabase";
 import { AccessDeniedPage } from "@/pages/AccessDeniedPage";
 
 export interface GuardProps {

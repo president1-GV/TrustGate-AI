@@ -11,7 +11,7 @@
  * All security-critical logic belongs here — not scattered across components.
  */
 
-import { insforge, roleAtLeast, hasPermission, type AppRole, type Permission } from "@/lib/insforge";
+import { supabase, roleAtLeast, hasPermission, type AppRole, type Permission } from "@/lib/supabase";
 import { useAuthStore } from "@/store/auth";
 
 // ─── File Upload Security ────────────────────────────────────────────────────
@@ -431,41 +431,39 @@ export async function auditSecurityEvent(params: {
     } catch {}
   }
 
-  // 3. Persist to PostgreSQL audit_logs table with error handling and fallback
+  // 3. Persist to Supabase PostgreSQL audit_logs table under verified authenticated user
   try {
-    const insertRes = await insforge.database.from("audit_logs").insert([
+    let validActorId = logPayload.actor_id;
+    try {
+      const { data: userRes } = await supabase.auth.getUser();
+      if (userRes?.user?.id) {
+        validActorId = userRes.user.id;
+      } else {
+        // No authenticated Supabase session (e.g. offline/unauthenticated): skip remote RLS insert cleanly
+        return;
+      }
+    } catch {
+      return;
+    }
+
+    const insertRes = await supabase.from("audit_logs").insert([
       {
         id: logPayload.id,
-        actor_id: logPayload.actor_id,
+        actor_id: validActorId,
         action: logPayload.action,
         event_type: logPayload.event_type,
         case_id: logPayload.case_id,
         result: logPayload.result,
-        metadata: logPayload.metadata,
+        metadata: {
+          ...(params.metadata || {}),
+          ...(validActorId !== logPayload.actor_id ? { requested_actor_id: logPayload.actor_id } : {}),
+        },
         created_at: logPayload.created_at,
       },
     ]);
 
     if (insertRes.error) {
-      console.warn("[TrustGate] Primary audit log insert notice, retrying with system fallback:", insertRes.error);
-      const retryRes = await insforge.database.from("audit_logs").insert([
-        {
-          actor_id: AUTHORITATIVE_SYSTEM_ACTOR_ID,
-          action: logPayload.action,
-          event_type: logPayload.event_type,
-          case_id: null,
-          result: logPayload.result,
-          metadata: {
-            ...(params.metadata || {}),
-            original_actor_id: logPayload.actor_id,
-            original_case_id: logPayload.case_id,
-          },
-          created_at: logPayload.created_at,
-        },
-      ]);
-      if (retryRes.error) {
-        console.error("[TrustGate] Audit log retry failed:", retryRes.error);
-      }
+      console.warn("[TrustGate] Audit log insert error:", insertRes.error.message);
     }
   } catch (err) {
     console.error("[TrustGate] Audit log write exception:", err);

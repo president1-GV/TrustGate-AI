@@ -10,59 +10,48 @@
  * frames are accepted.
  */
 
-const INSFORGE_URL = (import.meta.env.VITE_INSFORGE_URL as string) || "https://i8yy29ec.us-east.insforge.app";
-
 /**
- * Resolves a reliable, accessible image URL for an authentic document or biometric record.
- * Handles:
- * 1. Storage keys in screening-documents bucket -> builds direct public/authenticated endpoint URL
- * 2. Active session blob URLs -> validates they belong to the current session
- * 3. Data URLs (base64 images) -> passed through directly
- * 4. Stale/unreachable remote blobs -> filters them out (returns null)
- * 5. Outdated project hosts -> rewrites to the active project host
+ * Resolves a safe, non-public URL or storage reference for an authentic document or biometric record.
+ * Private Supabase Storage keys should be resolved via `fetchSecureBlobUrl(bucket, key)` (signed/authenticated download).
  */
 export function resolveCleanDocumentUrl(
   storageUrl?: string | null,
   storageKey?: string | null
 ): string | null {
-  // 1. Direct storage key available
-  if (storageKey && storageKey.trim().length > 0) {
-    const cleanKey = storageKey.trim();
-    return `${INSFORGE_URL}/api/storage/buckets/screening-documents/objects/${encodeURIComponent(cleanKey)}`;
-  }
-
-  // 2. Direct storage URL inspection
   if (storageUrl && storageUrl.trim().length > 0) {
     const trimmed = storageUrl.trim();
 
-    // Data URLs (e.g. data:image/jpeg;base64,...) are always valid
     if (trimmed.startsWith("data:image/")) {
       return trimmed;
     }
 
-    // Active session blob URLs (created in the current browser window)
     if (trimmed.startsWith("blob:")) {
-      // Discard stale blob URLs from foreign origins that cannot load
       if (
-        typeof window !== "undefined" && !trimmed.startsWith(`blob:${window.location.origin}`)
+        typeof window !== "undefined" &&
+        !trimmed.startsWith(`blob:${window.location.origin}`)
       ) {
         return null;
       }
       return trimmed;
     }
 
-    // Rewrite any outdated backend host to the current active backend
-    if (trimmed.includes(".insforge.app/api/storage/buckets/")) {
-      const parts = trimmed.split("/api/storage/buckets/");
-      if (parts.length === 2) {
-        return `${INSFORGE_URL}/api/storage/buckets/${parts[1]}`;
-      }
-    }
-
-    // Valid HTTPS / HTTP URL
-    if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    if (trimmed.startsWith("/specimens/")) {
       return trimmed;
     }
+
+    // Legacy decommissioned InsForge URLs cannot be fetched anonymously; caller uses storageKey via fetchSecureBlobUrl
+    if (trimmed.includes(".insforge.app/api/storage/buckets/")) {
+      return null;
+    }
+
+    if (trimmed.startsWith("https://") || trimmed.startsWith("http://") || trimmed.startsWith("supabase://storage/")) {
+      return trimmed;
+    }
+  }
+
+  if (storageKey && storageKey.trim().length > 0) {
+    const cleanKey = storageKey.trim().replace(/^\/+/, "");
+    return `supabase://storage/screening-documents/${cleanKey}`;
   }
 
   return null;

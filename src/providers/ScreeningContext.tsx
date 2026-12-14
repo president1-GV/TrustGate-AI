@@ -35,7 +35,7 @@ import {
   type MidvVerificationResult,
   type FaceForensicsResult,
 } from "@/lib/midvService";
-import { genCaseCode, uploadScreeningDocument } from "@/lib/insforge";
+import { genCaseCode, uploadScreeningDocument } from "@/lib/supabase";
 import { useAuthStore } from "@/store/auth";
 import {
   BlockchainQueueWorker,
@@ -452,7 +452,7 @@ export function ScreeningProvider({ children }: { children: React.ReactNode }) {
           "FACE_COMPLETED"
         );
 
-        // 8. Real Database Verification (InsForge / PostgreSQL Source)
+        // 8. Real Database Verification (Supabase PostgreSQL Source)
         const mrzDocNum = pipeRes.mrz?.documentNumber;
         const mrzName = pipeRes.mrz?.names
           ? typeof pipeRes.mrz.names === "string"
@@ -569,7 +569,7 @@ export function ScreeningProvider({ children }: { children: React.ReactNode }) {
           let storageKey = storage?.key;
           let storageBucket = storage?.bucket;
 
-          // If online and no cloud storage URL yet, upload original document to private InsForge storage
+          // If online and no cloud storage URL yet, upload original document to private Supabase storage
           if (typeof navigator !== "undefined" && navigator.onLine && file && !storageUrl) {
             try {
               const uploaded = await uploadScreeningDocument(file, generatedCaseCode);

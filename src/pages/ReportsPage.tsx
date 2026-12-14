@@ -32,7 +32,7 @@ import { formatDate, riskColor } from "@/lib/utils";
 import { RealtimeDigitalSignature } from "@/components/common/RealtimeDigitalSignature";
 import { ForensicSpecimenCard } from "@/components/common/ForensicSpecimenCard";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
-import { insforge } from "@/lib/insforge";
+import { subscribeToRealtimeTable } from "@/lib/supabase";
 
 export function ReportsPage() {
   const [searchParams] = useSearchParams();
@@ -63,7 +63,7 @@ export function ReportsPage() {
     }
   }, [data, searchParams, selectedReport]);
 
-  // Real-time synchronization: listen to scan events, storage changes, and InsForge WebSocket updates
+  // Real-time synchronization: listen to scan events, storage changes, and Supabase Realtime updates
   React.useEffect(() => {
     const handleSync = () => {
       refetch();
@@ -94,19 +94,9 @@ export function ReportsPage() {
       }
     } catch {}
 
-    // InsForge Realtime WebSocket subscription for live Postgres changes on reports and cases
-    let realtimeConnected = false;
-    try {
-      if ((insforge as any).realtime?.connect) {
-        (insforge as any).realtime.connect().then(() => {
-          realtimeConnected = true;
-          (insforge as any).realtime?.subscribe("reports:global").catch(() => {});
-          (insforge as any).realtime?.on("report_saved", handleSync);
-          (insforge as any).realtime?.on("case_saved", handleSync);
-          (insforge as any).realtime?.on("status_changed", handleSync);
-        }).catch(() => {});
-      }
-    } catch {}
+    // Supabase Realtime WebSocket subscriptions for live Postgres changes on reports and cases
+    const unsubReports = subscribeToRealtimeTable("reports-page-reports", "reports", handleSync);
+    const unsubCases = subscribeToRealtimeTable("reports-page-cases", "cases", handleSync);
 
     return () => {
       window.removeEventListener("trustgate:report_saved", handleSync);
@@ -116,14 +106,8 @@ export function ReportsPage() {
       window.removeEventListener("tg:db_updated", handleSync);
       window.removeEventListener("storage", handleStorage);
       if (bc) bc.close();
-      if (realtimeConnected) {
-        try {
-          (insforge as any).realtime?.unsubscribe("reports:global").catch(() => {});
-          (insforge as any).realtime?.off("report_saved", handleSync);
-          (insforge as any).realtime?.off("case_saved", handleSync);
-          (insforge as any).realtime?.off("status_changed", handleSync);
-        } catch {}
-      }
+      unsubReports();
+      unsubCases();
     };
   }, [refetch]);
 

@@ -1,4 +1,4 @@
-import { insforge } from "@/lib/insforge";
+import { supabase, invokeAuthorizedFunction, subscribeToRealtimeTable } from "@/lib/supabase";
 
 export interface MemberAccessRequest {
   id: string;
@@ -54,7 +54,7 @@ export async function createMemberAccessRequest(params: {
   try {
     let existingRows: any[] | null = null;
     if (params.userId) {
-      const res = await insforge.database
+      const res = await supabase
         .from("member_access_requests")
         .select("*")
         .eq("user_id", params.userId)
@@ -64,7 +64,7 @@ export async function createMemberAccessRequest(params: {
     }
 
     if (!existingRows || existingRows.length === 0) {
-      const res = await insforge.database
+      const res = await supabase
         .from("member_access_requests")
         .select("*")
         .eq("email", cleanEmail)
@@ -103,7 +103,7 @@ export async function createMemberAccessRequest(params: {
     device_info: typeof navigator !== "undefined" ? `${navigator.userAgent.slice(0, 80)}` : "Workstation Terminal",
   };
 
-  const { data, error } = await insforge.database
+  const { data, error } = await supabase
     .from("member_access_requests")
     .insert([payload])
     .select();
@@ -140,7 +140,7 @@ export async function createMemberAccessRequest(params: {
   // Sync profile status to pending and set process_id
   if (params.userId) {
     try {
-      await insforge.database
+      await supabase
         .from("profiles")
         .update({
           status: "pending",
@@ -162,13 +162,13 @@ export async function createMemberAccessRequest(params: {
 }
 
 /**
- * Fetch all access requests from InsForge database.
+ * Fetch access requests from Supabase PostgreSQL.
  */
 export async function fetchMemberAccessRequests(
   filterStatus?: "all" | "pending" | "approved" | "rejected"
 ): Promise<MemberAccessRequest[]> {
   try {
-    let query = insforge.database
+    let query = supabase
       .from("member_access_requests")
       .select("*")
       .order("created_at", { ascending: false });
@@ -200,7 +200,7 @@ export async function fetchMemberAccessRequests(
 export async function checkRequestStatus(processId: string): Promise<MemberAccessRequest | null> {
   const cleanId = processId.trim().toUpperCase();
   try {
-    const { data, error } = await insforge.database
+    const { data, error } = await supabase
       .from("member_access_requests")
       .select("*")
       .eq("process_id", cleanId);
@@ -255,28 +255,31 @@ export async function admitMemberRequest(
   let updatedReq: MemberAccessRequest | null = null;
   let remoteError: string | null = null;
 
-  // 1. Try atomic database RPC first (Security Definer)
+  // 1. Call verified admin-member-access Edge Function (authoritative admin check + atomic DB & audit update)
   try {
-    const rpcRes = await insforge.database.rpc("admit_member_access", {
-      p_request_id: requestId,
-      p_admin_id: validAdminUuid || adminId || null,
-    });
-    if (!rpcRes.error && rpcRes.data) {
-      updatedReq = rpcRes.data as MemberAccessRequest;
+    const fnRes = await invokeAuthorizedFunction<{ success?: boolean; request?: MemberAccessRequest }>(
+      "admin-member-access",
+      { action: "admit", requestId }
+    );
+    if (fnRes?.success && fnRes.request && "status" in fnRes.request) {
+      updatedReq = fnRes.request;
       if (adminId && !updatedReq.approved_by) {
         updatedReq.approved_by = adminId;
       }
-    } else if (rpcRes.error) {
-      remoteError = rpcRes.error.message;
     }
   } catch (e: any) {
     remoteError = e?.message || null;
   }
 
-  // 2. Fallback to direct table update if RPC not used
+  // 2. Fallback to RLS-enforced table update if Edge Function unavailable
   if (!updatedReq) {
     try {
-      const updatePayload: Record<string, any> = {
+      const updatePayload: {
+        status: string;
+        approved_at: string;
+        updated_at: string;
+        approved_by?: string;
+      } = {
         status: "approved",
         approved_at: timestamp,
         updated_at: timestamp,
@@ -285,7 +288,7 @@ export async function admitMemberRequest(
         updatePayload.approved_by = validAdminUuid || adminId;
       }
 
-      const { data, error } = await insforge.database
+      const { data, error } = await supabase
         .from("member_access_requests")
         .update(updatePayload)
         .eq("id", requestId)
@@ -343,7 +346,12 @@ export async function admitMemberRequest(
   // 4. If this request has a linked user_id, ensure profile status is approved
   if (updatedReq.user_id) {
     try {
-      const profilePayload: Record<string, any> = {
+      const profilePayload: {
+        status: string;
+        approved_at: string;
+        updated_at: string;
+        approved_by?: string;
+      } = {
         status: "approved",
         approved_at: timestamp,
         updated_at: timestamp,
@@ -351,7 +359,7 @@ export async function admitMemberRequest(
       if (validAdminUuid) {
         profilePayload.approved_by = validAdminUuid;
       }
-      await insforge.database
+      await supabase
         .from("profiles")
         .update(profilePayload)
         .eq("id", updatedReq.user_id);
@@ -390,29 +398,32 @@ export async function denyMemberRequest(
   let updatedReq: MemberAccessRequest | null = null;
   let remoteError: string | null = null;
 
-  // 1. Try atomic database RPC first (Security Definer)
+  // 1. Call verified admin-member-access Edge Function
   try {
-    const rpcRes = await insforge.database.rpc("deny_member_access", {
-      p_request_id: requestId,
-      p_reason: rejectionReason,
-      p_admin_id: validAdminUuid || adminId || null,
-    });
-    if (!rpcRes.error && rpcRes.data) {
-      updatedReq = rpcRes.data as MemberAccessRequest;
+    const fnRes = await invokeAuthorizedFunction<{ success?: boolean; request?: MemberAccessRequest }>(
+      "admin-member-access",
+      { action: "deny", requestId, reason: rejectionReason }
+    );
+    if (fnRes?.success && fnRes.request && "status" in fnRes.request) {
+      updatedReq = fnRes.request;
       if (adminId && !updatedReq.approved_by) {
         updatedReq.approved_by = adminId;
       }
-    } else if (rpcRes.error) {
-      remoteError = rpcRes.error.message;
     }
   } catch (e: any) {
     remoteError = e?.message || null;
   }
 
-  // 2. Fallback to direct table update if RPC not used
+  // 2. Fallback to RLS-enforced table update if Edge Function unavailable
   if (!updatedReq) {
     try {
-      const updatePayload: Record<string, any> = {
+      const updatePayload: {
+        status: string;
+        rejection_reason: string;
+        approved_at: string;
+        updated_at: string;
+        approved_by?: string;
+      } = {
         status: "rejected",
         rejection_reason: rejectionReason,
         approved_at: timestamp,
@@ -422,7 +433,7 @@ export async function denyMemberRequest(
         updatePayload.approved_by = validAdminUuid || adminId;
       }
 
-      const { data, error } = await insforge.database
+      const { data, error } = await supabase
         .from("member_access_requests")
         .update(updatePayload)
         .eq("id", requestId)
@@ -482,7 +493,12 @@ export async function denyMemberRequest(
   // 4. Update profile if linked
   if (updatedReq.user_id) {
     try {
-      const profilePayload: Record<string, any> = {
+      const profilePayload: {
+        status: string;
+        approved_at: string;
+        updated_at: string;
+        approved_by?: string;
+      } = {
         status: "rejected",
         approved_at: timestamp,
         updated_at: timestamp,
@@ -490,7 +506,7 @@ export async function denyMemberRequest(
       if (validAdminUuid) {
         profilePayload.approved_by = validAdminUuid;
       }
-      await insforge.database
+      await supabase
         .from("profiles")
         .update(profilePayload)
         .eq("id", updatedReq.user_id);
@@ -512,31 +528,19 @@ export async function denyMemberRequest(
 }
 
 /**
- * Real-time subscription to member access request updates via InsForge Realtime.
+ * Real-time subscription to member access request updates via Supabase Realtime.
  */
 export function subscribeToAccessRequests(callback: (payload: any) => void): () => void {
-  let active = true;
-
   try {
-    insforge.realtime.connect().then(() => {
-      if (!active) return;
-      insforge.realtime.subscribe("access_requests").catch((err) => {
-        console.warn("Could not subscribe to access_requests realtime channel:", err);
-      });
-      insforge.realtime.on("access_request_updated", callback);
-    }).catch((err) => {
-      console.warn("Could not connect to insforge.realtime:", err);
-    });
+    return subscribeToRealtimeTable(
+      `access-requests-${Date.now().toString(36)}`,
+      "member_access_requests",
+      callback
+    );
   } catch (err) {
-    console.warn("Realtime subscription setup exception:", err);
+    console.warn("Supabase Realtime subscription setup exception:", err);
+    return () => {};
   }
-
-  return () => {
-    active = false;
-    try {
-      insforge.realtime.off("access_request_updated", callback);
-    } catch {}
-  };
 }
 
 function getCachedRequests(filterStatus?: "all" | "pending" | "approved" | "rejected"): MemberAccessRequest[] {

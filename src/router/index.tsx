@@ -1,6 +1,6 @@
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { useAuthStore } from "@/providers/AuthProvider";
-import { roleAtLeast, hasPermission, type AppRole, type Permission } from "@/lib/insforge";
+import { roleAtLeast, hasPermission, type AppRole, type Permission } from "@/lib/supabase";
 import { AppShell } from "@/components/layout/AppShell";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { RegisterPage } from "@/pages/auth/RegisterPage";

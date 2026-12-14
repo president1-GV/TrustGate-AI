@@ -23,7 +23,7 @@ import {
 import { NavLink, useNavigate, Link } from "react-router-dom";
 import { useAuthStore, useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
-import { roleAtLeast, hasPermission, type AppRole, type Permission } from "@/lib/insforge";
+import { roleAtLeast, hasPermission, type AppRole, type Permission } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";

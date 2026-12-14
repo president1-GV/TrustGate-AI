@@ -3,7 +3,7 @@ import {
   ENGINE_PROFILES,
   saveModelEvaluationToDb,
 } from "@/lib/benchmarkEngine";
-import { insforge } from "@/lib/insforge";
+import { supabase } from "@/lib/supabase";
 
 describe("Benchmark Engine Profiles & Specimen Telemetry", () => {
   const EXPECTED_PIPELINES = [
@@ -95,12 +95,12 @@ describe("Benchmark Engine Profiles & Specimen Telemetry", () => {
     expect(faceProfile.steps.some((s) => s.logs.some((log) => log.includes("Inter-pupillary")))).toBe(true);
   });
 
-  it("should invoke insforge database update on saveModelEvaluationToDb", async () => {
+  it("should invoke Supabase database update on saveModelEvaluationToDb", async () => {
     const updateSpy = vi.fn().mockReturnValue({
       eq: vi.fn().mockResolvedValue({ error: null }),
     });
 
-    const fromSpy = vi.spyOn(insforge.database, "from").mockReturnValue({
+    const fromSpy = vi.spyOn(supabase, "from").mockReturnValue({
       update: updateSpy,
     } as any);
 

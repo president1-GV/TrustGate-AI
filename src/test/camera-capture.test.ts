@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, beforeAll, vi } from "vitest";
 import { CameraQualityAnalyzer } from "@/components/camera/qualityAnalyzer";
 import { captureUnmirroredFrame } from "@/components/camera/CameraPreview";
-import { uploadScreeningDocument } from "@/lib/insforge";
+import { uploadScreeningDocument } from "@/lib/supabase";
 import {
   validateUploadedFile,
   requireAuthUserId,

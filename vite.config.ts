@@ -24,7 +24,7 @@ export default defineConfig({
           "vendor-query": ["@tanstack/react-query"],
           "vendor-charts": ["recharts"],
           "vendor-ui": ["lucide-react", "framer-motion"],
-          "vendor-insforge": ["@insforge/sdk"],
+          "vendor-supabase": ["@supabase/supabase-js"],
           "vendor-tesseract": ["tesseract.js"],
         },
       },

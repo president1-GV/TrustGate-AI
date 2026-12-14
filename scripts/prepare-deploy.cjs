@@ -21,7 +21,6 @@ const filesToCopy = [
   "postcss.config.js",
   "index.html",
   "vercel.json",
-  ".env",
 ];
 
 for (const file of filesToCopy) {

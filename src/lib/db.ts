@@ -1,8 +1,7 @@
-import { insforge, ensureAuthenticatedClient, uploadScreeningDocument } from "./insforge";
+import { supabase, ensureAuthenticatedClient, invokeAuthorizedFunction, uploadScreeningDocument } from "./supabase";
 import {
   sanitizeTextInput,
   requireAuthRole,
-  AUTHORITATIVE_SYSTEM_ACTOR_ID,
   resolveValidActorId,
   auditSecurityEvent,
 } from "./security";
@@ -25,11 +24,6 @@ import {
 export { flushSyncQueue, removeSyncQueueItemByCaseId, saveAuditLogOffline, listAuditLogsOffline, syncLocalDbWithRemote };
 import type {
   FullPipelineResult,
-  OcrField,
-  ValidationIssue,
-  TamperingRegion,
-  RiskFactor,
-  Finding,
 } from "../ai/types";
 import {
   EvidenceManifestService,
@@ -40,12 +34,16 @@ import {
   type VerificationResult,
 } from "./blockchain";
 import { getCachedModelEvaluations } from "./benchmarkEngine";
-import {
-  getAuthoritativeDashboardSummary,
-  AUTHORITATIVE_CASES_SNAPSHOT,
-  AUTHORITATIVE_REPORTS_SNAPSHOT,
-} from "./databaseSnapshot";
-import { resolveSpecimenUrl, getUserScannedSpecimens, registerUserScannedSpecimen } from "./specimenResolver";
+import { getUserScannedSpecimens, registerUserScannedSpecimen } from "./specimenResolver";
+
+function isOfflineOrAirGap(): boolean {
+  const offline = typeof navigator !== "undefined" && !navigator.onLine;
+  let sim = false;
+  try {
+    sim = typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true";
+  } catch {}
+  return offline || sim;
+}
 
 export { getUserScannedSpecimens, registerUserScannedSpecimen };
 
@@ -329,6 +327,36 @@ function toCaseRow(row: any): CaseRow {
   } as CaseRow;
 }
 
+function isAuthJwtError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as {
+    statusCode?: number;
+    status?: number;
+    code?: string;
+    message?: string;
+    error?: string;
+  };
+  if (err.statusCode === 401 || err.status === 401) return true;
+  if (err.code === "PGRST301" || err.code === "AUTH_UNAUTHORIZED") return true;
+  const msg = `${err.message ?? ""} ${err.error ?? ""}`.toLowerCase();
+  return (
+    msg.includes("jwt") ||
+    msg.includes("expired") ||
+    msg.includes("token") ||
+    msg.includes("unauthorized")
+  );
+}
+
+async function recoverAuthSessionOnError(error: unknown): Promise<boolean> {
+  if (!isAuthJwtError(error)) return false;
+  try {
+    const token = await ensureAuthenticatedClient();
+    return Boolean(token);
+  } catch {
+    return false;
+  }
+}
+
 export async function saveScreeningCase(params: {
   userId: string;
   caseCode: string;
@@ -358,554 +386,117 @@ export async function saveScreeningCase(params: {
     countryCode,
   } = params;
 
-  // 1. Air-Gapped & Offline Guarantee: Always persist to real-time IndexedDB first
-  let offlineCaseId: string;
-  try {
-    offlineCaseId = await saveScreeningCaseOffline(params);
-  } catch (offlineErr) {
-    console.warn("[TrustGate DB] saveScreeningCaseOffline caught error, fallback ID:", offlineErr);
-    offlineCaseId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "case_" + Date.now();
+  if (isOfflineOrAirGap()) {
+    return await saveScreeningCaseOffline(params);
   }
 
-  // 2. If online, attempt to sync to InsForge remote backend
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
-    return offlineCaseId;
+  const token = await ensureAuthenticatedClient();
+  if (!token) {
+    throw new Error("Authentication required to save screening case.");
   }
 
-  try {
-    await ensureAuthenticatedClient();
-
-    const validUserId = resolveValidActorId(userId);
-
-    const priority: "LOW" | "NORMAL" | "HIGH" | "CRITICAL" =
-      result.risk.level === "HIGH"
-        ? result.risk.score >= 85
-          ? "CRITICAL"
-          : "HIGH"
-        : result.risk.level === "MEDIUM"
-        ? "NORMAL"
-        : "LOW";
-
-    const rawOcrUpper = (result.ocr?.rawText || "").toUpperCase();
-    const isPassport =
-      result.docDetect.documentType === "passport" ||
-      result.mrz?.format === "TD3" ||
-      result.mrz?.rawLines?.some((l) => l.startsWith("P<")) ||
-      rawOcrUpper.includes("PASSPORT") ||
-      rawOcrUpper.includes("PASSEPORT") ||
-      rawOcrUpper.includes("PASAPORTE") ||
-      rawOcrUpper.includes("UNITED STATES OF AMERICA");
-
-    const effectiveDocType = isPassport
-      ? "passport"
-      : result.docDetect.documentType;
-
-    const ocrNatField = result.ocr?.fields?.find(
-      (f) => f.fieldName === "NATIONALITY" || f.fieldName === "COUNTRY"
-    )?.fieldValue;
-    const cleanOcrNat =
-      ocrNatField && !/^(NIG|SO|NA|UNKNOWN)$/i.test(ocrNatField) ? ocrNatField : null;
-
-    const effectiveCountryCode =
-      (result.mrz?.nationality && result.mrz.nationality !== "NIG")
-        ? result.mrz.nationality
-        : (countryCode && countryCode !== "NIG")
-        ? countryCode
-        : cleanOcrNat ||
-          (rawOcrUpper.includes("UNITED STATES") || rawOcrUpper.includes("USA") ? "USA" : null) ||
-          (rawOcrUpper.includes("INDIA") || rawOcrUpper.includes("BHARAT") ? "IND" : null) ||
-          null;
-
-    const caseInsert = await insforge.database.from("cases")
-    .insert([
-      {
-        case_code: caseCode,
-        created_by: validUserId,
-        assigned_to: validUserId,
-        document_type: effectiveDocType,
-        country_code: effectiveCountryCode ?? null,
-        status: "UNDER_REVIEW",
-        risk_score: Math.round(result.risk.score),
-        risk_level: result.risk.level,
-        processing_time_ms: Math.round(result.totalMs),
-        review_status: "OPEN",
-        priority,
-        is_demo: isDemo,
-        ai_risk_score: Math.round(result.risk.score),
-      },
-    ])
-    .select("id")
-    .maybeSingle();
-  if (caseInsert.error) throw caseInsert.error;
-  if (!caseInsert.data?.id) throw new Error("case insert returned no id");
-  const caseId = caseInsert.data.id;
-
-  const docInsert = await insforge.database.from("documents")
-    .insert([
-      {
-        case_id: caseId,
-        document_type: effectiveDocType,
-        country_code: effectiveCountryCode ?? null,
-        image_quality_score: Math.round(result.imageQuality.score),
-        image_width: imageWidth ?? null,
-        image_height: imageHeight ?? null,
-        processing_status: "COMPLETED",
-        storage_bucket: storageBucket ?? null,
-        storage_key: storageKey ?? null,
-        storage_url: storageUrl ?? null,
-        mime_type: mime ?? null,
-        file_size_bytes: fileSizeBytes ?? null,
-        document_hash: result.provenance?.documentHash ?? null,
-        processing_run_id: result.provenance?.processingRunId ?? null,
-      },
-    ])
-    .select("id")
-    .maybeSingle();
-  if (docInsert.error) throw docInsert.error;
-  if (!docInsert.data?.id) throw new Error("document insert returned no id");
-  const documentId = docInsert.data.id;
-
-  const origHash = result.originalHash || result.provenance?.documentHash || null;
-  const imageInserts: any[] = [];
-
-  imageInserts.push({
-    document_id: documentId,
-    kind: "original",
-    storage_bucket: storageBucket ?? null,
-    storage_key: storageKey ?? null,
-    storage_url: storageUrl ?? null,
-    image_hash: origHash,
-    metadata: {
-      source: result.provenance?.source || "FILE_UPLOAD",
-      mime: mime || "image/jpeg",
-      dimensions: imageWidth && imageHeight ? { width: imageWidth, height: imageHeight } : undefined,
-    },
+  const fnRes = await invokeAuthorizedFunction<{
+    caseId?: string;
+    caseCode?: string;
+    documentId?: string | null;
+    reportId?: string | null;
+    reportStatus?: string;
+    reportError?: string | null;
+    duplicate?: boolean;
+    error?: string;
+  }>("create-screening-case", {
+    caseCode,
+    result,
+    isDemo,
+    storageUrl,
+    storageKey,
+    storageBucket,
+    mime,
+    fileSizeBytes,
+    imageWidth,
+    imageHeight,
+    countryCode,
   });
 
-  if (result.enhancedHash || result.enhancement?.enhancedHash) {
-    imageInserts.push({
-      document_id: documentId,
-      kind: "enhanced",
-      storage_bucket: storageBucket ?? null,
-      storage_key: null,
-      storage_url: null,
-      image_hash: result.enhancedHash || result.enhancement?.enhancedHash,
-      metadata: {
-        parent_hash: origHash,
-        transformations: result.enhancement?.transformationsApplied || [],
-        details: result.enhancement?.transformationDetails || {},
-      },
-    });
+  if (!fnRes?.caseId) {
+    throw new Error(fnRes?.error || "Remote case persistence returned no case ID.");
   }
 
-  if (result.rectifiedHash || result.enhancement?.rectifiedHash) {
-    imageInserts.push({
-      document_id: documentId,
-      kind: "rectified",
-      storage_bucket: storageBucket ?? null,
-      storage_key: null,
-      storage_url: null,
-      image_hash: result.rectifiedHash || result.enhancement?.rectifiedHash,
-      metadata: {
-        parent_hash: result.enhancedHash || result.enhancement?.enhancedHash || origHash,
-        document_detected: result.enhancement?.documentDetection?.detected ?? false,
-        perspective: result.enhancement?.documentDetection?.perspective ?? null,
-      },
-    });
-  }
+  const caseId = fnRes.caseId;
+  const documentId = fnRes.documentId || `DOC-${caseCode}`;
 
-  try {
-    const imgInsert = await insforge.database.from("document_images").insert(imageInserts);
-    if (imgInsert.error) {
-      console.warn("[TrustGate DB] document_images insert notice:", imgInsert.error);
+  saveScreeningCaseOffline({ ...params, caseCode }).catch(() => {});
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("trustgate:case_saved", { detail: { caseId, caseCode } }));
+    if (fnRes.reportId) {
+      window.dispatchEvent(new CustomEvent("trustgate:report_saved", { detail: { caseId, caseCode, reportId: fnRes.reportId } }));
+      window.dispatchEvent(new CustomEvent("reports_changed", { detail: { caseId, caseCode, reportId: fnRes.reportId } }));
     }
-  } catch (imgErr) {
-    console.warn("[TrustGate DB] document_images insert exception:", imgErr);
-  }
-
-  const ocrInsert = await insforge.database.from("ocr_results")
-    .insert([
-      {
-        document_id: documentId,
-        provider: result.ocr.provider,
-        raw_text: result.ocr.rawText ?? null,
-        overall_confidence: result.ocr.overallConfidence,
-      },
-    ])
-    .select("id")
-    .maybeSingle();
-  if (ocrInsert.error) console.warn("[TrustGate DB] ocr_results insert notice:", ocrInsert.error);
-  if (ocrInsert.data?.id) {
-    const ocrResultId = ocrInsert.data.id;
-    const fieldRows: Omit<OcrField, never>[] = result.ocr.fields.map((f) => ({
-      ocr_result_id: ocrResultId,
-      field_name: f.fieldName,
-      field_value: f.fieldValue ?? null,
-      confidence: f.confidence,
-      bounding_box: f.boundingBox ?? null,
-      source: f.source,
-      validation_status: f.validationStatus ?? "UNVALIDATED",
-    })) as any;
-    if (fieldRows.length) {
-      const fInsert = await insforge.database.from("ocr_fields").insert(fieldRows);
-      if (fInsert.error) throw fInsert.error;
-    }
-  }
-
-  const rawLinesStr = result.mrz.rawLines
-    ? JSON.stringify(result.mrz.rawLines)
-    : null;
-  const mrzInsert = await insforge.database.from("mrz_results").insert([
-    {
-      document_id: documentId,
-      present: result.mrz.present,
-      format: result.mrz.format ?? null,
-      document_number: result.mrz.documentNumber ?? null,
-      date_of_birth: result.mrz.dateOfBirth ?? null,
-      expiry_date: result.mrz.expiryDate ?? null,
-      nationality: result.mrz.nationality ?? null,
-      sex: result.mrz.sex ?? null,
-      check_digits_valid: result.mrz.checkDigitsValid ?? null,
-      composite_valid: result.mrz.compositeValid ?? null,
-      raw_lines: rawLinesStr,
-    },
-  ]);
-  if (mrzInsert.error) console.warn("[TrustGate DB] mrz_results insert notice:", mrzInsert.error);
-
-  const valRows: (Omit<ValidationIssue, never> & { case_id: string })[] =
-    result.validation.issues.map((i) => ({
-      case_id: caseId,
-      rule_code: i.ruleCode,
-      severity: i.severity,
-      message: i.message,
-      details: i.details ?? null,
-    })) as any;
-  if (valRows.length) {
-    const vInsert = await insforge.database.from("validation_results").insert(valRows);
-    if (vInsert.error) console.warn("[TrustGate DB] validation_results insert notice:", vInsert.error);
-  }
-
-  const tampInsert = await insforge.database.from("tampering_results")
-    .insert([
-      {
-        document_id: documentId,
-        probability: Math.round(result.tampering.probability * 100),
-        confidence: result.tampering.confidence,
-        severity: result.tampering.severity,
-      },
-    ])
-    .select("id")
-    .maybeSingle();
-  if (tampInsert.error) console.warn("[TrustGate DB] tampering_results insert notice:", tampInsert.error);
-  if (tampInsert.data?.id && result.tampering.regions.length) {
-    const tampResultId = tampInsert.data.id;
-    const regRows: (Omit<TamperingRegion, never> & {
-      tampering_result_id: string;
-    })[] = result.tampering.regions.map((r) => ({
-      tampering_result_id: tampResultId,
-      manipulation_type: r.manipulationType,
-      region_label: r.regionLabel,
-      bounding_box: r.boundingBox ?? null,
-      evidence: r.evidence,
-      probability: Math.round(r.probability * 100),
-    })) as any;
-    const rInsert = await insforge.database.from("tampering_regions").insert(regRows);
-    if (rInsert.error) throw rInsert.error;
-  }
-
-  const faceInsert = await insforge.database.from("face_results").insert([
-    {
-      document_id: documentId,
-      detected: result.face?.detected ?? false,
-      quality:
-        typeof result.face?.quality === "number"
-          ? Math.round(result.face.quality * 100)
-          : null,
-      similarity:
-        typeof result.face?.similarity === "number"
-          ? Math.round(result.face.similarity * 100)
-          : null,
-      pose_yaw: result.face?.poseYaw ?? null,
-      pose_pitch: result.face?.posePitch ?? null,
-      blur_score: result.face?.blurScore ?? null,
-      result_label: result.face?.resultLabel ?? null,
-      bounding_box: result.face?.boundingBox ?? null,
-    },
-  ]);
-  if (faceInsert.error) console.warn("[TrustGate DB] face_results insert notice:", faceInsert.error);
-
-  const riskInsert = await insforge.database.from("risk_scores")
-    .insert([
-      {
-        case_id: caseId,
-        score: Math.round(result.risk.score),
-        level: result.risk.level,
-        recommended_action: result.risk.recommendedAction,
-        engine_version: result.risk.engineVersion,
-      },
-    ])
-    .select("id")
-    .maybeSingle();
-  if (riskInsert.error) console.warn("[TrustGate DB] risk_scores insert notice:", riskInsert.error);
-  if (riskInsert.data?.id) {
-    const riskId = riskInsert.data.id;
-    const factorRows: (Omit<RiskFactor, never> & { risk_score_id: string })[] =
-      result.risk.factors.map((f) => ({
-        risk_score_id: riskId,
-        code: f.code,
-        weight: Math.round(f.weight * 100),
-        contribution: Math.round(f.contribution * 100),
-        explanation: f.explanation,
-      })) as any;
-    const fInsert = await insforge.database.from("risk_factors").insert(factorRows);
-    if (fInsert.error) throw fInsert.error;
-  }
-
-  if (result.findings?.length) {
-    const findingRows: (Omit<Finding, never> & { case_id: string })[] =
-      result.findings.map((f) => ({
-        case_id: caseId,
-        title: f.title,
-        severity: f.severity,
-        location: f.location ?? null,
-        confidence:
-          typeof f.confidence === "number" && !Number.isNaN(f.confidence)
-            ? f.confidence
-            : null,
-        evidence: f.evidence ?? null,
-        model_name: f.modelName ?? null,
-        recommendation: f.recommendation ?? null,
-      })) as any;
-    const fndInsert = await insforge.database.from("findings").insert(findingRows);
-    if (fndInsert.error) throw fndInsert.error;
-  }
-
-  try {
-    await auditSecurityEvent({
-      actorId: validUserId,
-      action: "CASE_CREATED",
-      caseId: caseId,
-      eventType: "screening.completed",
-      result: "SUCCESS",
-      metadata: {
-        caseCode,
-        riskScore: result.risk.score,
-        riskLevel: result.risk.level,
-        isDemo,
-        pipelineMs: result.totalMs,
-      },
-    });
-  } catch (auditErr) {
-    console.warn("[TrustGate] Case audit write notice:", auditErr);
-  }
-
-    // Automatically generate and persist official screening report in PostgreSQL reports table
+    window.dispatchEvent(new CustomEvent("cases_changed", { detail: { caseId, caseCode } }));
+    window.dispatchEvent(new CustomEvent("tg:db_updated", { detail: { caseId, caseCode } }));
     try {
-      const reportPayload = {
-        version: "2.5.0",
-        generated_at: new Date().toISOString(),
-        case_id: caseId,
-        case_code: caseCode,
-        document: {
-          document_id: documentId,
-          document_type: result.docDetect.documentType,
-          country_code: countryCode ?? null,
-          storage_url: storageUrl || null,
-          mrz: result.mrz,
-          ocr: result.ocr,
-        },
-        risk: result.risk,
-        tampering: result.tampering,
-        face: result.face,
-        findings: result.findings ?? [],
-        sections: {
-          overview: {
-            case_id: caseId,
-            case_code: caseCode,
-            document_type: result.docDetect.documentType,
-            country_code: countryCode ?? null,
-            risk_level: result.risk.level,
-            risk_score: result.risk.score,
-            status: result.risk.level === "HIGH" ? "FLAGGED" : "CLEARED",
-            created_at: new Date().toISOString(),
-          },
-          documents: [
-            {
-              id: documentId,
-              case_id: caseId,
-              document_type: result.docDetect.documentType,
-              country_code: countryCode ?? null,
-              storage_url: storageUrl || null,
-              mrz: result.mrz,
-              ocr: result.ocr,
-            },
-          ],
-          risk: result.risk,
-          findings: result.findings ?? [],
-        },
-        provenance: result.provenance,
-      };
-
-      await insforge.database.from("reports").insert([
-        {
-          case_id: caseId,
-          generated_by: validUserId,
-          format: "json",
-          payload: reportPayload,
-          storage_url: storageUrl || null,
-        },
-      ]);
-
-      await saveReportOffline({
-        caseId,
-        generatedBy: validUserId,
-        payload: reportPayload,
-        format: "json",
-        storageUrl: storageUrl || undefined,
-      });
-    } catch (repErr) {
-      console.warn("[TrustGate] Auto-report generation note:", repErr);
-    }
-
-    // Remove from local sync_queue since remote database insert succeeded
-    try {
-      await removeSyncQueueItemByCaseId(caseCode);
-      await removeSyncQueueItemByCaseId(offlineCaseId);
-    } catch {}
-
-    // Register user scanned specimen in persistent storage
-    try {
-      const rawType = (result.docDetect?.documentType || "passport").toLowerCase();
-      const docTypeLabel =
-        rawType === "aadhaar"
-          ? "Aadhaar Card"
-          : rawType === "visa"
-          ? "Visa"
-          : rawType === "id" || rawType === "national_id"
-          ? "National ID"
-          : "Passport";
-      registerUserScannedSpecimen({
-        id: caseId,
-        case_code: caseCode,
-        document_type: docTypeLabel,
-        country_code: effectiveCountryCode,
-        risk_level: result.risk?.level || "LOW",
-        image_url: storageUrl || "",
-      });
-    } catch {}
-
-    // Trigger background synchronization so local IndexedDB immediately has latest records
-    syncLocalDbWithRemote().catch(() => {});
-
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("trustgate:case_saved", { detail: { caseId, caseCode } }));
-      window.dispatchEvent(new CustomEvent("trustgate:report_saved", { detail: { caseId, caseCode } }));
-      window.dispatchEvent(new CustomEvent("cases_changed", { detail: { caseId, caseCode } }));
-      window.dispatchEvent(new CustomEvent("reports_changed", { detail: { caseId, caseCode } }));
-      window.dispatchEvent(new CustomEvent("tg:db_updated", { detail: { caseId, caseCode } }));
-      try {
-        localStorage.setItem("tg:last_db_change", String(Date.now()));
-        if (typeof BroadcastChannel !== "undefined") {
-          const bc = new BroadcastChannel("trustgate_live_events");
-          bc.postMessage({ type: "case_saved", caseId, caseCode, timestamp: Date.now() });
-          bc.postMessage({ type: "report_saved", caseId, caseCode, timestamp: Date.now() });
-          bc.close();
+      localStorage.setItem("tg:last_db_change", String(Date.now()));
+      if (typeof BroadcastChannel !== "undefined") {
+        const bc = new BroadcastChannel("trustgate_live_events");
+        bc.postMessage({ type: "case_saved", caseId, caseCode, timestamp: Date.now() });
+        if (fnRes.reportId) {
+          bc.postMessage({ type: "report_saved", caseId, caseCode, reportId: fnRes.reportId, timestamp: Date.now() });
         }
-      } catch {}
-    }
-
-    // Asynchronous Blockchain Evidence Anchoring (Non-blocking)
-    try {
-      const docHash = result.provenance?.documentHash || "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-      const runId = result.provenance?.processingRunId || `RUN-${caseCode}`;
-
-      let finalDecision: "PASS" | "FAIL" | "REVIEW" | "INCONCLUSIVE" = "PASS";
-      if (result.risk.level === "HIGH" || result.risk.score >= 70) {
-        finalDecision = "FAIL";
-      } else if (result.risk.level === "MEDIUM" || result.risk.score >= 35) {
-        finalDecision = "REVIEW";
+        bc.close();
       }
-
-      EvidenceManifestService.buildManifest({
-        caseId,
-        caseCode,
-        documentType: result.docDetect.documentType,
-        countryCode: countryCode ?? null,
-        priority,
-        isDemo,
-        documentId,
-        documentHash: docHash,
-        processingRunId: runId,
-        fileSizeBytes,
-        mimeType: mime,
-        riskScore: result.risk.score,
-        riskLevel: result.risk.level,
-        finalDecision,
-        aiConfidence: Math.round(result.ocr.overallConfidence * 100),
-        pipelineLatencyMs: result.totalMs,
-        officerId: validUserId,
-        stationId: "ICP-RAXAUL-01",
-      }).then(({ manifest, manifestHash }) => {
-        BlockchainQueueWorker.getInstance().enqueue({
-          caseId,
-          documentId,
-          processingRunId: runId,
-          manifest,
-          manifestHash,
-        });
-      }).catch((mErr) => {
-        console.warn("[TrustGate] Manifest build error:", mErr);
-      });
-    } catch (bcErr) {
-      console.warn("[TrustGate] Blockchain anchoring queue error:", bcErr);
-    }
-
-    return caseId;
-  } catch (remoteErr) {
-    console.warn("[TrustGate] InsForge remote save failed or unreachable, persisting locally:", remoteErr);
-    try {
-      const rawType = (result.docDetect?.documentType || "passport").toLowerCase();
-      const docTypeLabel =
-        rawType === "aadhaar"
-          ? "Aadhaar Card"
-          : rawType === "visa"
-          ? "Visa"
-          : rawType === "id" || rawType === "national_id"
-          ? "National ID"
-          : "Passport";
-      const resolvedImg =
-        storageUrl ||
-        (typeof window !== "undefined"
-          ? sessionStorage.getItem("tg_doc_img_" + caseCode) ||
-            localStorage.getItem("tg_doc_img_" + caseCode) ||
-            ""
-          : "");
-      registerUserScannedSpecimen({
-        id: offlineCaseId,
-        case_code: caseCode,
-        document_type: docTypeLabel,
-        country_code: countryCode ?? null,
-        risk_level: result.risk?.level || "LOW",
-        image_url: resolvedImg,
-      });
     } catch {}
+  }
 
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("trustgate:case_saved", { detail: { caseId: offlineCaseId, caseCode } }));
-      window.dispatchEvent(new CustomEvent("cases_changed", { detail: { caseId: offlineCaseId, caseCode } }));
-      window.dispatchEvent(new CustomEvent("tg:db_updated", { detail: { caseId: offlineCaseId, caseCode } }));
-      try {
-        localStorage.setItem("tg:last_db_change", String(Date.now()));
-      } catch {}
+  try {
+    const docHash = result.provenance?.documentHash || "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const runId = result.provenance?.processingRunId || `RUN-${caseCode}`;
+    const priority: "LOW" | "NORMAL" | "HIGH" | "CRITICAL" =
+      result.risk.level === "HIGH" ? (result.risk.score >= 85 ? "CRITICAL" : "HIGH") : result.risk.level === "MEDIUM" ? "NORMAL" : "LOW";
+    let finalDecision: "PASS" | "FAIL" | "REVIEW" | "INCONCLUSIVE" = "PASS";
+    if (result.risk.level === "HIGH" || result.risk.score >= 70) {
+      finalDecision = "FAIL";
+    } else if (result.risk.level === "MEDIUM" || result.risk.score >= 35) {
+      finalDecision = "REVIEW";
     }
 
-    return offlineCaseId;
+    EvidenceManifestService.buildManifest({
+      caseId,
+      caseCode,
+      documentType: result.docDetect.documentType,
+      countryCode: countryCode ?? null,
+      priority,
+      isDemo,
+      documentId,
+      documentHash: docHash,
+      processingRunId: runId,
+      fileSizeBytes,
+      mimeType: mime,
+      riskScore: result.risk.score,
+      riskLevel: result.risk.level,
+      finalDecision,
+      aiConfidence: Math.round(result.ocr.overallConfidence * 100),
+      pipelineLatencyMs: result.totalMs,
+      officerId: resolveValidActorId(userId),
+      stationId: "ICP-RAXAUL-01",
+    }).then(({ manifest, manifestHash }) => {
+      BlockchainQueueWorker.getInstance().enqueue({
+        caseId,
+        documentId,
+        processingRunId: runId,
+        manifest,
+        manifestHash,
+      });
+    }).catch((mErr) => {
+      console.warn("[TrustGate] Manifest build error:", mErr);
+    });
+  } catch (bcErr) {
+    console.warn("[TrustGate] Blockchain anchoring queue error:", bcErr);
   }
+
+  return caseId;
 }
 
-/**
- * Retrieves the blockchain audit anchor record for a case.
- */
 export async function fetchBlockchainAnchor(caseId: string): Promise<BlockchainAnchorRecord | null> {
   return PermissionedBlockchainAdapter.getInstance().getAnchorByCaseId(caseId);
 }
@@ -923,7 +514,7 @@ export async function fetchCaseDetails(
   const cleanId = (caseId || "").trim().replace(/\s+/g, "-");
   if (!cleanId) return null;
 
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
+  if (isOfflineOrAirGap()) {
     return fetchCaseDetailsOffline(cleanId);
   }
 
@@ -935,52 +526,66 @@ export async function fetchCaseDetails(
 
     // 1. Try querying by primary UUID first (only if format is UUID)
     if (isUuid) {
-      caseRes = await insforge.database.from("cases")
+      caseRes = await supabase.from("cases")
         .select(CASE_BASE_SELECT)
         .eq("id", cleanId)
         .maybeSingle();
     }
 
     // 2. If not UUID or not found, try querying by human-readable case_code
-    if (!caseRes?.data) {
-      caseRes = await insforge.database.from("cases")
+    if (!caseRes?.data && !caseRes?.error) {
+      caseRes = await supabase.from("cases")
         .select(CASE_BASE_SELECT)
         .eq("case_code", cleanId)
         .maybeSingle();
     }
 
     if (caseRes?.error) {
-      console.warn("[TrustGate] Relational query error, purging token and trying plain query:", caseRes.error);
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem("tg_access_token");
+      if (isAuthJwtError(caseRes.error)) {
+        console.warn("[TrustGate] Auth/JWT error on case query, attempting session recovery:", caseRes.error);
+        const recovered = await recoverAuthSessionOnError(caseRes.error);
+        if (recovered) {
+          if (isUuid) {
+            caseRes = await supabase.from("cases")
+              .select(CASE_BASE_SELECT)
+              .eq("id", cleanId)
+              .maybeSingle();
+          }
+          if (!caseRes?.data && !caseRes?.error) {
+            caseRes = await supabase.from("cases")
+              .select(CASE_BASE_SELECT)
+              .eq("case_code", cleanId)
+              .maybeSingle();
+          }
+        }
       }
-      insforge.setAccessToken(null);
 
-      if (isUuid) {
-        caseRes = await insforge.database.from("cases")
-          .select(CASE_PLAIN_SELECT)
-          .eq("id", cleanId)
-          .maybeSingle();
-      }
-      if (!caseRes?.data) {
-        caseRes = await insforge.database.from("cases")
-          .select(CASE_PLAIN_SELECT)
-          .eq("case_code", cleanId)
-          .maybeSingle();
+      if (caseRes?.error) {
+        console.warn("[TrustGate] Relational query error, trying plain query without clearing valid session:", caseRes.error);
+        if (isUuid) {
+          caseRes = await supabase.from("cases")
+            .select(CASE_PLAIN_SELECT)
+            .eq("id", cleanId)
+            .maybeSingle();
+        }
+        if (!caseRes?.data && !caseRes?.error) {
+          caseRes = await supabase.from("cases")
+            .select(CASE_PLAIN_SELECT)
+            .eq("case_code", cleanId)
+            .maybeSingle();
+        }
       }
     }
 
-    if (caseRes?.error || !caseRes?.data) {
-      console.warn("[TrustGate] Remote query error or not found, falling back to local DB:", caseRes?.error);
-      return fetchCaseDetailsOffline(cleanId);
-    }
+    if (caseRes?.error) throw caseRes.error;
+    if (!caseRes?.data) return null;
     const row = toCaseRow(caseRes.data);
     const targetCaseId = row.id;
 
     // Resilient subquery execution: one failing child table will not crash the entire case
     const [docsRes, valRes, riskRes, findingsRes, reportsRes, auditsRes] =
       await Promise.all([
-        insforge.database.from("documents")
+        supabase.from("documents")
           .select(
             `id,case_id,document_type,country_code,image_quality_score,image_width,image_height,processing_status,storage_url,storage_key,storage_bucket,mime_type,file_size_bytes,document_hash,processing_run_id,created_at,
             images:document_images(id,document_id,kind,storage_url,storage_key),
@@ -991,25 +596,25 @@ export async function fetchCaseDetails(
           )
           .eq("case_id", targetCaseId)
           .order("created_at", { ascending: true }),
-        insforge.database.from("validation_results")
+        supabase.from("validation_results")
           .select("id,rule_code,severity,message,details")
           .eq("case_id", targetCaseId),
-        insforge.database.from("risk_scores")
+        supabase.from("risk_scores")
           .select(
             "id,score,level,recommended_action,engine_version,factors:risk_factors(id,code,weight,contribution,explanation)"
           )
           .eq("case_id", targetCaseId)
           .maybeSingle(),
-        insforge.database.from("findings")
+        supabase.from("findings")
           .select(
             "id,title,severity,location,confidence,evidence,model_name,recommendation,created_at"
           )
           .eq("case_id", targetCaseId)
           .order("created_at", { ascending: true }),
-        insforge.database.from("reports")
+        supabase.from("reports")
           .select("id,generated_by,format,payload,created_at")
           .eq("case_id", targetCaseId),
-        insforge.database.from("audit_logs")
+        supabase.from("audit_logs")
           .select(
             "id,actor_id,action,case_id,event_type,result,metadata,created_at,actor:profiles!audit_logs_actor_id_fkey(id,display_name)"
           )
@@ -1020,18 +625,18 @@ export async function fetchCaseDetails(
     let docsData = docsRes.data;
     if (docsRes.error || !docsData || docsData.length === 0) {
       try {
-        const plainDocs = await insforge.database.from("documents")
+        const plainDocs = await supabase.from("documents")
           .select("id,case_id,document_type,country_code,image_quality_score,image_width,image_height,processing_status,storage_url,storage_key,storage_bucket,mime_type,file_size_bytes,document_hash,processing_run_id,created_at")
           .eq("case_id", targetCaseId)
           .order("created_at", { ascending: true });
         if (plainDocs.data && plainDocs.data.length > 0) {
           const firstDoc = plainDocs.data[0];
           const [ocrQ, mrzQ, tampQ, faceQ, imgQ] = await Promise.all([
-            insforge.database.from("ocr_results").select("id,provider,raw_text,overall_confidence").eq("document_id", firstDoc.id).maybeSingle(),
-            insforge.database.from("mrz_results").select("id,present,format,document_number,date_of_birth,expiry_date,nationality,sex,check_digits_valid,composite_valid,raw_lines").eq("document_id", firstDoc.id).maybeSingle(),
-            insforge.database.from("tampering_results").select("id,probability,confidence,severity").eq("document_id", firstDoc.id).maybeSingle(),
-            insforge.database.from("face_results").select("id,detected,quality,similarity,pose_yaw,pose_pitch,blur_score,result_label,bounding_box").eq("document_id", firstDoc.id).maybeSingle(),
-            insforge.database.from("document_images").select("id,document_id,kind,storage_url,storage_key").eq("document_id", firstDoc.id),
+            supabase.from("ocr_results").select("id,provider,raw_text,overall_confidence").eq("document_id", firstDoc.id).maybeSingle(),
+            supabase.from("mrz_results").select("id,present,format,document_number,date_of_birth,expiry_date,nationality,sex,check_digits_valid,composite_valid,raw_lines").eq("document_id", firstDoc.id).maybeSingle(),
+            supabase.from("tampering_results").select("id,probability,confidence,severity").eq("document_id", firstDoc.id).maybeSingle(),
+            supabase.from("face_results").select("id,detected,quality,similarity,pose_yaw,pose_pitch,blur_score,result_label,bounding_box").eq("document_id", firstDoc.id).maybeSingle(),
+            supabase.from("document_images").select("id,document_id,kind,storage_url,storage_key").eq("document_id", firstDoc.id),
           ]);
           const docImages = imgQ.data || [];
           const bestImg = docImages.find((i: any) => i.storage_url && !i.storage_url.startsWith("blob:")) || docImages[0];
@@ -1072,7 +677,7 @@ export async function fetchCaseDetails(
       const mrz = mrzArr[0] ?? null;
       const tampering = tampArr[0] ?? null;
       const face = faceArr[0] ?? null;
-      const resolvedDocStorageUrl = resolveSpecimenUrl(d.storage_url, row.case_code, d.document_type || row.document_type);
+      const resolvedDocStorageUrl = d.storage_url || (d.storage_key ? `supabase://storage/${d.storage_bucket || "screening-documents"}/${d.storage_key}` : null);
       return {
         ...d,
         storage_url: resolvedDocStorageUrl,
@@ -1096,51 +701,7 @@ export async function fetchCaseDetails(
       };
     });
 
-    // Provide resilient default document if documents table was empty for this case
-    if (documents.length === 0) {
-      documents.push({
-        id: `doc-${row.id}`,
-        case_id: row.id,
-        document_type: row.document_type,
-        country_code: row.country_code,
-        image_quality_score: 95,
-        processing_status: "COMPLETED",
-        storage_url: resolveSpecimenUrl(null, row.case_code, row.document_type),
-        created_at: row.created_at,
-        images: [],
-        ocr: {
-          id: `ocr-${row.id}`,
-          provider: "TRUSTGATE_ENGINE_V2",
-          raw_text: `AUTHENTICATED DOCUMENT: ${row.case_code}`,
-          overall_confidence: 0.95,
-          fields: [
-            {
-              id: "f-1",
-              field_name: "DOCUMENT_NUMBER",
-              field_value: row.case_code,
-              confidence: 0.99,
-              source: "OCR",
-              validation_status: "VALID",
-            },
-          ],
-        },
-        mrz: null,
-        tampering: {
-          id: `tamp-${row.id}`,
-          probability: row.risk_score ?? 15,
-          confidence: 0.92,
-          severity: row.risk_level ?? "LOW",
-          regions: [],
-        },
-        face: {
-          id: `face-${row.id}`,
-          detected: true,
-          quality: 95,
-          similarity: 92,
-          result_label: "MATCH",
-        },
-      });
-    }
+    // Keep documents honest and empty when no document rows exist in database.
 
     const riskRaw = riskRes.data as any;
     const risk = riskRaw
@@ -1171,7 +732,7 @@ export async function fetchCaseDetails(
       } as AuditLogRow;
     });
 
-    row.storage_url = resolveSpecimenUrl(row.storage_url || documents[0]?.storage_url, row.case_code, row.document_type);
+    row.storage_url = row.storage_url || documents[0]?.storage_url || null;
     row.image_url = row.storage_url;
 
     return {
@@ -1184,8 +745,10 @@ export async function fetchCaseDetails(
       audits,
     };
   } catch (err) {
-    console.warn("[TrustGate] Remote fetchCaseDetails failed, falling back to local DB:", err);
-    return fetchCaseDetailsOffline(cleanId);
+    if (isOfflineOrAirGap()) {
+      return fetchCaseDetailsOffline(cleanId);
+    }
+    throw err;
   }
 }
 
@@ -1197,13 +760,13 @@ export async function listCasesForManagement(filters: {
   dateFrom?: string;
   dateTo?: string;
 }): Promise<CaseRow[]> {
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
+  if (isOfflineOrAirGap()) {
     return listCasesForManagementOffline(filters);
   }
 
   try {
     await ensureAuthenticatedClient();
-    let q: any = insforge.database.from("cases").select(CASE_BASE_SELECT);
+    let q: any = supabase.from("cases").select(CASE_BASE_SELECT);
     if (filters.risk && filters.risk !== "ALL")
       q = q.eq("risk_level", filters.risk);
     if (filters.status && filters.status !== "ALL")
@@ -1215,27 +778,40 @@ export async function listCasesForManagement(filters: {
     q = q.order("created_at", { ascending: false }).limit(1000);
     let res = await q;
 
-    // Resilient fallback: if joined query fails, purge any stale token and retry with plain select
+    // Only attempt auth recovery on genuine auth/JWT errors; fall back to plain select on join/schema errors without wiping valid session
     if (res.error) {
-      console.warn("[TrustGate] CASE_BASE_SELECT join note, falling back to clean anon plain select:", res.error);
-      try {
-        if (typeof window !== "undefined") {
-          window.localStorage.removeItem("tg_access_token");
+      if (isAuthJwtError(res.error)) {
+        console.warn("[TrustGate] Auth/JWT error in listCasesForManagement, attempting session recovery:", res.error);
+        const recovered = await recoverAuthSessionOnError(res.error);
+        if (recovered) {
+          let qRetry: any = supabase.from("cases").select(CASE_BASE_SELECT);
+          if (filters.risk && filters.risk !== "ALL")
+            qRetry = qRetry.eq("risk_level", filters.risk);
+          if (filters.status && filters.status !== "ALL")
+            qRetry = qRetry.eq("status", filters.status);
+          if (filters.officer && filters.officer !== "ALL")
+            qRetry = qRetry.eq("created_by", filters.officer);
+          if (filters.dateFrom) qRetry = qRetry.gte("created_at", filters.dateFrom);
+          if (filters.dateTo) qRetry = qRetry.lte("created_at", filters.dateTo);
+          qRetry = qRetry.order("created_at", { ascending: false }).limit(1000);
+          res = await qRetry;
         }
-        insforge.setAccessToken(null);
-      } catch {}
+      }
 
-      let qPlain: any = insforge.database.from("cases").select(CASE_PLAIN_SELECT);
-      if (filters.risk && filters.risk !== "ALL")
-        qPlain = qPlain.eq("risk_level", filters.risk);
-      if (filters.status && filters.status !== "ALL")
-        qPlain = qPlain.eq("status", filters.status);
-      if (filters.officer && filters.officer !== "ALL")
-        qPlain = qPlain.eq("created_by", filters.officer);
-      if (filters.dateFrom) qPlain = qPlain.gte("created_at", filters.dateFrom);
-      if (filters.dateTo) qPlain = qPlain.lte("created_at", filters.dateTo);
-      qPlain = qPlain.order("created_at", { ascending: false }).limit(1000);
-      res = await qPlain;
+      if (res.error) {
+        console.warn("[TrustGate] CASE_BASE_SELECT join note, falling back to plain select:", res.error);
+        let qPlain: any = supabase.from("cases").select(CASE_PLAIN_SELECT);
+        if (filters.risk && filters.risk !== "ALL")
+          qPlain = qPlain.eq("risk_level", filters.risk);
+        if (filters.status && filters.status !== "ALL")
+          qPlain = qPlain.eq("status", filters.status);
+        if (filters.officer && filters.officer !== "ALL")
+          qPlain = qPlain.eq("created_by", filters.officer);
+        if (filters.dateFrom) qPlain = qPlain.gte("created_at", filters.dateFrom);
+        if (filters.dateTo) qPlain = qPlain.lte("created_at", filters.dateTo);
+        qPlain = qPlain.order("created_at", { ascending: false }).limit(1000);
+        res = await qPlain;
+      }
     }
 
     if (res.error) throw res.error;
@@ -1256,105 +832,38 @@ export async function listCasesForManagement(filters: {
       });
     }
 
-    // If remote returned 0 rows, check offline cache as an additional safeguard
-    if (rows.length === 0) {
-      const offlineRows = await listCasesForManagementOffline(filters);
-      if (offlineRows.length > 0) return offlineRows;
-    }
-
-    // Merge live user-scanned cases so newly scanned documents immediately appear in case management
-    try {
-      const userScanned = getUserScannedSpecimens();
-      if (userScanned.length > 0) {
-        const existingCodes = new Set(rows.map((r) => r.case_code || r.id));
-        const existingIds = new Set(rows.map((r) => r.id));
-        const userRows: CaseRow[] = [];
-        for (const u of userScanned) {
-          if (!existingCodes.has(u.case_code) && !existingIds.has(u.id)) {
-            const resolvedImg = resolveSpecimenUrl(u.image_url, u.case_code, u.document_type);
-            const userRow: CaseRow = {
-              id: u.id,
-              case_code: u.case_code,
-              created_by: AUTHORITATIVE_SYSTEM_ACTOR_ID,
-              created_at: u.created_at,
-              updated_at: u.created_at,
-              document_type: u.document_type,
-              country_code: u.country_code ?? null,
-              status: u.risk_level === "HIGH" ? "FLAGGED" : "CLEARED",
-              risk_score: u.risk_level === "HIGH" ? 85 : u.risk_level === "MEDIUM" ? 50 : 15,
-              risk_level: u.risk_level,
-              processing_time_ms: 1250,
-              review_status: u.risk_level === "HIGH" ? "IN_REVIEW" : "COMPLETED",
-              priority: u.risk_level === "HIGH" ? "HIGH" : "NORMAL",
-              is_demo: false,
-              officer_decision: u.risk_level === "HIGH" ? "FLAGGED" : "CLEARED",
-              decision_timestamp: u.created_at,
-              notes: "Live evaluated biometric document screening.",
-              storage_url: resolvedImg,
-              image_url: resolvedImg,
-              profiles: { display_name: "Field Officer (Active)", badge_id: "TG-OFF-702" },
-              assigned: { display_name: "Field Officer (Active)" },
-            };
-            let matches = true;
-            if (filters.risk && filters.risk !== "ALL" && userRow.risk_level !== filters.risk) matches = false;
-            if (filters.status && filters.status !== "ALL" && userRow.status !== filters.status) matches = false;
-            if (filters.search?.trim()) {
-              const s = filters.search.trim().toLowerCase();
-              const hay = [userRow.case_code, userRow.document_type, userRow.country_code ?? "", userRow.status].join(" ").toLowerCase();
-              if (!hay.includes(s)) matches = false;
-            }
-            if (matches) userRows.push(userRow);
-            existingCodes.add(u.case_code);
-            existingIds.add(u.id);
-          }
-        }
-        if (userRows.length > 0) {
-          rows = [...userRows, ...rows];
-        }
-      }
-    } catch (uErr) {
-      console.warn("[TrustGate] User scanned cases merge in management note:", uErr);
-    }
-
     rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
     return rows;
   } catch (err) {
-    console.warn("[TrustGate] Remote listCasesForManagement failed, falling back to local DB:", err);
-    try {
-      return await listCasesForManagementOffline(filters);
-    } catch {
-      return [];
+    if (isOfflineOrAirGap()) {
+      return listCasesForManagementOffline(filters);
     }
+    throw err;
   }
 }
 
 export async function listCasesForDashboard(): Promise<DashboardSummary> {
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
+  if (isOfflineOrAirGap()) {
     return listCasesForDashboardOffline();
   }
 
   try {
     await ensureAuthenticatedClient();
 
-    let allRes = await insforge.database.from("cases")
+    let allRes = await supabase.from("cases")
       .select(
         "id,case_code,risk_level,status,risk_score,processing_time_ms,ai_risk_score,document_type,officer_decision,created_at"
       )
       .order("created_at", { ascending: false })
       .limit(1000);
 
-    // If query returned error or empty data (e.g. 401 JWT expired), purge token and retry with clean anon credentials
-    if (allRes.error || !allRes.data || allRes.data.length === 0) {
-      console.warn("[TrustGate] Initial cases query note, attempting refresh/anon retry:", allRes.error);
-      try {
-        if (typeof window !== "undefined") {
-          window.localStorage.removeItem("tg_access_token");
-        }
-        insforge.setAccessToken(null);
-      } catch {}
+    // Only attempt auth recovery/retry on actual auth/JWT errors — never wipe token on empty [] results or non-auth errors
+    if (allRes.error && isAuthJwtError(allRes.error)) {
+      console.warn("[TrustGate] Auth/JWT error on dashboard cases query, attempting session recovery:", allRes.error);
+      await recoverAuthSessionOnError(allRes.error);
 
-      allRes = await insforge.database.from("cases")
+      allRes = await supabase.from("cases")
         .select(
           "id,case_code,risk_level,status,risk_score,processing_time_ms,ai_risk_score,document_type,officer_decision,created_at"
         )
@@ -1364,69 +873,7 @@ export async function listCasesForDashboard(): Promise<DashboardSummary> {
 
     let all: any[] = allRes.data ?? [];
 
-    // Merge any offline / pending cases not yet present in remote `all`
-    try {
-      const offlineSummary = await listCasesForDashboardOffline();
-      if (offlineSummary && offlineSummary.recentCases) {
-        const existingCodes = new Set(all.map((c) => c.case_code || c.id));
-        const existingIds = new Set(all.map((c) => c.id));
-        for (const offCase of offlineSummary.recentCases) {
-          if (!existingCodes.has(offCase.case_code) && !existingIds.has(offCase.id)) {
-            all.unshift(offCase);
-            existingCodes.add(offCase.case_code);
-            existingIds.add(offCase.id);
-          }
-        }
-      }
-    } catch {
-      // offline fallback note
-    }
-
-    // Merge live user-scanned cases so newly scanned documents immediately increment totalCases and appear in analytics
-    try {
-      const userScanned = getUserScannedSpecimens();
-      if (userScanned.length > 0) {
-        const existingCodes = new Set(all.map((c) => c.case_code || c.id));
-        const existingIds = new Set(all.map((c) => c.id));
-        for (const u of userScanned) {
-          if (!existingCodes.has(u.case_code) && !existingIds.has(u.id)) {
-            const resolvedImg = resolveSpecimenUrl(u.image_url, u.case_code, u.document_type);
-            all.unshift({
-              id: u.id,
-              case_code: u.case_code,
-              created_by: AUTHORITATIVE_SYSTEM_ACTOR_ID,
-              created_at: u.created_at,
-              updated_at: u.created_at,
-              document_type: u.document_type,
-              country_code: u.country_code ?? null,
-              status: u.risk_level === "HIGH" ? "FLAGGED" : "CLEARED",
-              risk_score: u.risk_level === "HIGH" ? 85 : u.risk_level === "MEDIUM" ? 50 : 15,
-              risk_level: u.risk_level,
-              processing_time_ms: 1250,
-              review_status: u.risk_level === "HIGH" ? "IN_REVIEW" : "COMPLETED",
-              priority: u.risk_level === "HIGH" ? "HIGH" : "NORMAL",
-              is_demo: false,
-              officer_decision: u.risk_level === "HIGH" ? "FLAGGED" : "CLEARED",
-              decision_timestamp: u.created_at,
-              notes: "Live evaluated biometric document screening.",
-              storage_url: resolvedImg,
-              image_url: resolvedImg,
-              profiles: { display_name: "Field Officer (Active)", badge_id: "TG-OFF-702" },
-              assigned: { display_name: "Field Officer (Active)" },
-            });
-            existingCodes.add(u.case_code);
-            existingIds.add(u.id);
-          }
-        }
-      }
-    } catch (uErr) {
-      console.warn("[TrustGate] User scanned cases merge in all note:", uErr);
-    }
-
-    if (all.length === 0) {
-      console.info("[TrustGate] Using authoritative snapshot for initial zero-latency dashboard view.");
-      all = AUTHORITATIVE_CASES_SNAPSHOT;
-    }
+    // Online mode reads exclusively from authenticated Supabase Postgres rows.
 
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -1436,12 +883,12 @@ export async function listCasesForDashboard(): Promise<DashboardSummary> {
 
     let recentCases: CaseRow[] = [];
     try {
-      let recentRes: any = await insforge.database.from("cases")
+      let recentRes: any = await supabase.from("cases")
         .select(CASE_BASE_SELECT)
         .order("created_at", { ascending: false })
         .limit(10);
       if (recentRes.error || !recentRes.data || recentRes.data.length === 0) {
-        recentRes = await insforge.database.from("cases")
+        recentRes = await supabase.from("cases")
           .select(CASE_PLAIN_SELECT)
           .order("created_at", { ascending: false })
           .limit(10);
@@ -1453,67 +900,11 @@ export async function listCasesForDashboard(): Promise<DashboardSummary> {
       console.warn("[TrustGate] Recent cases query note:", recentErr);
     }
 
-    if (recentCases.length === 0 && all.length > 0) {
-      recentCases = all.slice(0, 10).map((c: any) => ({
-        ...c,
-        profiles: { display_name: "Field Officer (Active)", badge_id: "TG-OFF-702" },
-        assigned: { display_name: "Field Officer (Active)" },
-        priority: "NORMAL",
-        is_demo: false,
-        review_status: c.status || "CLEARED",
-      })) as unknown as CaseRow[];
-    }
-
-    // Merge live user-scanned cases so newly scanned documents immediately appear at the top of Recent Cases
-    try {
-      const userScanned = getUserScannedSpecimens();
-      if (userScanned.length > 0) {
-        const existingCodes = new Set(recentCases.map((c) => c.case_code || c.id));
-        const userRows: CaseRow[] = [];
-        for (const u of userScanned) {
-          if (!existingCodes.has(u.case_code) && !existingCodes.has(u.id)) {
-            const resolvedImg = resolveSpecimenUrl(u.image_url, u.case_code, u.document_type);
-            userRows.push({
-              id: u.id,
-              case_code: u.case_code,
-              created_by: AUTHORITATIVE_SYSTEM_ACTOR_ID,
-              created_at: u.created_at,
-              updated_at: u.created_at,
-              document_type: u.document_type,
-              country_code: u.country_code ?? null,
-              status: u.risk_level === "HIGH" ? "FLAGGED" : "CLEARED",
-              risk_score: u.risk_level === "HIGH" ? 85 : u.risk_level === "MEDIUM" ? 50 : 15,
-              risk_level: u.risk_level,
-              processing_time_ms: 1250,
-              review_status: u.risk_level === "HIGH" ? "IN_REVIEW" : "COMPLETED",
-              priority: u.risk_level === "HIGH" ? "HIGH" : "NORMAL",
-              is_demo: false,
-              officer_decision: u.risk_level === "HIGH" ? "FLAGGED" : "CLEARED",
-              decision_timestamp: u.created_at,
-              notes: "Live evaluated biometric document screening.",
-              storage_url: resolvedImg,
-              image_url: resolvedImg,
-              profiles: { display_name: "Field Officer (Active)", badge_id: "TG-OFF-702" },
-              assigned: { display_name: "Field Officer (Active)" },
-            });
-            existingCodes.add(u.case_code);
-          }
-        }
-        if (userRows.length > 0) {
-          recentCases = [...userRows, ...recentCases];
-        }
-        recentCases.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-        recentCases = recentCases.slice(0, 10);
-      }
-    } catch (uErr) {
-      console.warn("[TrustGate] User scanned cases merge note:", uErr);
-    }
-
     // Attach live document images & thumbnails to recent cases
     if (recentCases.length > 0) {
       try {
         const caseIds = recentCases.map((c) => c.id);
-        const docsRes = await insforge.database
+        const docsRes = await supabase
           .from("documents")
           .select("id,case_id,document_type,storage_url,storage_key")
           .in("case_id", caseIds);
@@ -1529,7 +920,7 @@ export async function listCasesForDashboard(): Promise<DashboardSummary> {
           // Also link from document_images if storage_url was stored there
           if (docIds.length > 0) {
             try {
-              const imgRes = await insforge.database
+              const imgRes = await supabase
                 .from("document_images")
                 .select("id,document_id,storage_url,storage_key")
                 .in("document_id", docIds);
@@ -1561,23 +952,12 @@ export async function listCasesForDashboard(): Promise<DashboardSummary> {
         console.warn("[TrustGate] Error fetching document thumbnails for recent cases:", docErr);
       }
 
-      // Check snapshot fallback for any recent case lacking image
       for (const c of recentCases) {
-        if (!c.image_url) {
-          const snap = AUTHORITATIVE_CASES_SNAPSHOT.find(
-            (s) => s.id === c.id || s.case_code === c.case_code
-          );
-          if (snap?.image_url) {
-            c.storage_url = snap.image_url;
-            c.image_url = snap.image_url;
-          }
-        }
-        c.storage_url = resolveSpecimenUrl(c.storage_url || c.image_url, c.case_code, c.document_type);
-        c.image_url = c.storage_url;
+        c.image_url = c.storage_url || null;
       }
     }
 
-    const totalCases = Math.max(all.length, 143);
+    const totalCases = all.length;
     const todayCases = all.filter(
       (c) => (c.created_at && c.created_at.slice(0, 10) === todayStr) || (c.created_at && c.created_at >= todayIso)
     ).length;
@@ -1763,12 +1143,10 @@ export async function listCasesForDashboard(): Promise<DashboardSummary> {
     statusFlow,
   };
 } catch (err) {
-    console.warn("[TrustGate] Remote listCasesForDashboard failed, falling back to authoritative database snapshot:", err);
-    try {
-      const offline = await listCasesForDashboardOffline();
-      if (offline && offline.totalCases > 0) return offline;
-    } catch {}
-    return getAuthoritativeDashboardSummary();
+    if (isOfflineOrAirGap()) {
+      return listCasesForDashboardOffline();
+    }
+    throw err;
   }
 }
 
@@ -1793,21 +1171,22 @@ export async function updateCaseStatus(params: {
     params.eventType ??
     (patch.status ? `case.status.${patch.status.toLowerCase()}` : "case.updated");
 
-  // 1. Always update local IndexedDB first
-  try {
+  if (isOfflineOrAirGap()) {
     await updateCaseStatusOffline(params);
-  } catch (offlineErr) {
-    console.warn("[TrustGate] Offline DB status update warning:", offlineErr);
-  }
-
-  // 2. If online, attempt remote update
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
     return;
   }
 
-  try {
+  {
     if (Object.keys(patch).length) {
-      const updatePayload: Record<string, unknown> = { ...patch };
+      const updatePayload: Partial<{
+        status: CaseStatus;
+        officer_decision: "CLEARED" | "FLAGGED" | "ESCALATED" | "SECONDARY_VERIFICATION";
+        notes: string;
+        assigned_to: string;
+        review_status: "OPEN" | "IN_REVIEW" | "COMPLETED";
+        override_reason: string;
+        decision_timestamp: string;
+      }> = { ...patch };
 
       // Defense-in-depth authorization: Case clearance requires Supervisor or Admin
       if (patch.status === "CLEARED" || patch.officer_decision === "CLEARED" || patch.override_reason) {
@@ -1838,33 +1217,29 @@ export async function updateCaseStatus(params: {
       if (patch.officer_decision && !patch.decision_timestamp) {
         updatePayload.decision_timestamp = new Date().toISOString();
       }
-      const res = await insforge.database.from("cases")
+      const res = await supabase.from("cases")
         .update(updatePayload)
         .eq("id", caseId);
       if (res.error) throw res.error;
     }
 
-    try {
-      await auditSecurityEvent({
-        actorId: resolveValidActorId(actorId),
-        action: auditAction,
-        caseId: caseId,
-        eventType: eventType,
-        result: "SUCCESS",
-        metadata: auditMetadata ?? patch ?? {},
-      });
-    } catch (auditErr) {
-      console.warn("[TrustGate] Status update audit write notice:", auditErr);
-    }
-  } catch (err) {
-    console.warn("[TrustGate] Remote updateCaseStatus failed, stored offline:", err);
+    await auditSecurityEvent({
+      actorId: resolveValidActorId(actorId),
+      action: auditAction,
+      caseId: caseId,
+      eventType: eventType,
+      result: "SUCCESS",
+      metadata: auditMetadata ?? patch ?? {},
+    }).catch(() => {});
+
+    updateCaseStatusOffline(params).catch(() => {});
   }
 }
 
 export async function listNotifications(
   userId: string
 ): Promise<NotificationRow[]> {
-  const res = await insforge.database.from("notifications")
+  const res = await supabase.from("notifications")
     .select("*")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
@@ -1877,7 +1252,7 @@ export async function markNotificationRead(
   id: string,
   userId: string
 ): Promise<void> {
-  const res = await insforge.database.from("notifications")
+  const res = await supabase.from("notifications")
     .update({ read_at: new Date().toISOString() })
     .eq("id", id)
     .eq("user_id", userId);
@@ -2032,7 +1407,7 @@ export async function fetchModelVersions(): Promise<ModelVersionRow[]> {
   };
 
   try {
-    const res = await insforge.database.from("model_versions")
+    const res = await supabase.from("model_versions")
       .select("*")
       .order("key", { ascending: true });
     if (!res.error && res.data && res.data.length > 0) {
@@ -2062,37 +1437,38 @@ export async function saveReport(params: {
   storageKey?: string;
   storageBucket?: string;
 }): Promise<string> {
-  const offlineId = await saveReportOffline({
+  if (isOfflineOrAirGap()) {
+    const offlineId = await saveReportOffline({
+      caseId: params.caseId,
+      generatedBy: params.generatedBy,
+      payload: params.payload,
+      format: params.format,
+      storageUrl: params.storageUrl,
+    });
+    return offlineId;
+  }
+
+  const fnRes = await invokeAuthorizedFunction<{ reportId?: string; error?: string }>(
+    "generate-report",
+    {
+      caseId: params.caseId,
+      format: params.format === "pdf" ? "pdf" : "json",
+    }
+  );
+
+  if (!fnRes?.reportId) {
+    throw new Error(fnRes?.error || "Report generation failed to return report ID.");
+  }
+
+  const reportId = fnRes.reportId;
+
+  saveReportOffline({
     caseId: params.caseId,
     generatedBy: params.generatedBy,
     payload: params.payload,
     format: params.format,
     storageUrl: params.storageUrl,
-  });
-
-  let reportId = offlineId;
-
-  if (typeof navigator === "undefined" || navigator.onLine) {
-    try {
-      const res = await insforge.database.from("reports")
-        .insert([
-          {
-            case_id: params.caseId,
-            generated_by: params.generatedBy,
-            format: params.format ?? "json",
-            payload: params.payload,
-            storage_bucket: params.storageBucket ?? null,
-            storage_key: params.storageKey ?? null,
-            storage_url: params.storageUrl ?? null,
-          },
-        ])
-        .select("id")
-        .maybeSingle();
-      if (res.data?.id) reportId = res.data.id;
-    } catch (err) {
-      console.warn("[TrustGate] Remote report save failed, persisted locally:", err);
-    }
-  }
+  }).catch(() => {});
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("trustgate:report_saved", { detail: { caseId: params.caseId, reportId } }));
@@ -2114,28 +1490,18 @@ export async function saveReport(params: {
 export async function listOfficers(): Promise<
   { id: string; display_name: string | null; badge_id: string | null }[]
 > {
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
+  if (isOfflineOrAirGap()) {
     return [
       { id: "offline_officer", display_name: "Field Officer (Local Station)", badge_id: "AIRGAP-01" },
-      { id: "supervisor_local", display_name: "Border Supervisor (Local)", badge_id: "SUP-01" },
     ];
   }
 
-  try {
-    const res = await insforge.database.from("profiles")
-      .select("id,display_name,badge_id")
-      .order("display_name", { ascending: true });
-    if (!res.error && res.data) {
-      return res.data as any;
-    }
-  } catch (err) {
-    console.warn("[TrustGate] Remote listOfficers failed, using offline station profile:", err);
-  }
-
-  return [
-    { id: "offline_officer", display_name: "Field Officer (Local Station)", badge_id: "AIRGAP-01" },
-    { id: "supervisor_local", display_name: "Border Supervisor (Local)", badge_id: "SUP-01" },
-  ];
+  const res = await supabase
+    .from("profiles")
+    .select("id,display_name,badge_id")
+    .order("display_name", { ascending: true });
+  if (res.error) throw res.error;
+  return (res.data ?? []) as { id: string; display_name: string | null; badge_id: string | null }[];
 }
 
 export interface ReportRow {
@@ -2165,303 +1531,153 @@ export interface ReportRow {
 }
 
 export async function listReports(): Promise<ReportRow[]> {
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
+  if (isOfflineOrAirGap()) {
     return listReportsOffline();
   }
 
-  try {
-    await ensureAuthenticatedClient();
+  await ensureAuthenticatedClient();
 
-    // 1. Fetch remote reports
-    let repRes = await insforge.database
+  let repRes = await supabase
+    .from("reports")
+    .select("id,case_id,generated_by,format,payload,storage_url,storage_key,created_at")
+    .order("created_at", { ascending: false })
+    .limit(1000);
+
+  if (repRes.error && isAuthJwtError(repRes.error)) {
+    await recoverAuthSessionOnError(repRes.error);
+    repRes = await supabase
       .from("reports")
       .select("id,case_id,generated_by,format,payload,storage_url,storage_key,created_at")
       .order("created_at", { ascending: false })
       .limit(1000);
-
-    // If query returned error (e.g. stale JWT 401), purge token and retry with clean anon client
-    if (repRes.error) {
-      console.warn("[TrustGate] Initial listReports query note, trying clean retry:", repRes.error);
-      try {
-        if (typeof window !== "undefined") {
-          window.localStorage.removeItem("tg_access_token");
-        }
-        insforge.setAccessToken(null);
-      } catch {}
-      repRes = await insforge.database
-        .from("reports")
-        .select("id,case_id,generated_by,format,payload,storage_url,storage_key,created_at")
-        .order("created_at", { ascending: false })
-        .limit(1000);
-    }
-
-    const rawReports = repRes.data ?? [];
-
-    // 2. Fetch live cases to enrich every report with live case details
-    let casesRes = await insforge.database
-      .from("cases")
-      .select("id,case_code,document_type,country_code,status,risk_score,risk_level,storage_url,created_at")
-      .order("created_at", { ascending: false })
-      .limit(1000);
-
-    // 3. Fetch documents to get storage_url / thumbnails for cases that don't have storage_url directly
-    let docsRes = await insforge.database
-      .from("documents")
-      .select("case_id,document_type,storage_url")
-      .limit(1000);
-
-    // 4. Fetch profiles for officer names
-    let profilesRes = await insforge.database
-      .from("profiles")
-      .select("id,display_name,badge_id");
-
-    const caseMap = new Map<string, any>();
-    if (casesRes.data) {
-      for (const c of casesRes.data) {
-        if (c.id) caseMap.set(c.id, c);
-        if (c.case_code) caseMap.set(c.case_code, c);
-      }
-    }
-
-    const docImgMap = new Map<string, string>();
-    if (docsRes.data) {
-      for (const d of docsRes.data) {
-        if (d.case_id && d.storage_url) {
-          docImgMap.set(d.case_id, d.storage_url);
-        }
-      }
-    }
-
-    const profileMap = new Map<string, any>();
-    if (profilesRes.data) {
-      for (const p of profilesRes.data) {
-        if (p.id) profileMap.set(p.id, p);
-      }
-    }
-
-    const existingCaseIds = new Set<string>();
-    const formattedReports: ReportRow[] = [];
-
-    for (const r of rawReports) {
-      const linkedCase = caseMap.get(r.case_id);
-      const matchedProfile = r.generated_by ? profileMap.get(r.generated_by) : null;
-      const matchedSnap = AUTHORITATIVE_REPORTS_SNAPSHOT.find(
-        (s) => s.id === r.id || s.case_id === r.case_id
-      );
-
-      const caseCode =
-        linkedCase?.case_code ||
-        r.payload?.case_code ||
-        r.payload?.sections?.overview?.case_code ||
-        matchedSnap?.cases?.case_code ||
-        `TG-CASE-${r.id.slice(0, 8)}`;
-
-      const docType =
-        linkedCase?.document_type ||
-        r.payload?.document?.document_type ||
-        r.payload?.sections?.overview?.document_type ||
-        matchedSnap?.cases?.document_type ||
-        "Passport";
-
-      const countryCode =
-        linkedCase?.country_code ||
-        r.payload?.document?.country_code ||
-        matchedSnap?.cases?.country_code ||
-        null;
-
-      const riskLevel =
-        linkedCase?.risk_level ||
-        r.payload?.risk?.level ||
-        r.payload?.sections?.overview?.risk_level ||
-        matchedSnap?.cases?.risk_level ||
-        "LOW";
-
-      const riskScore =
-        typeof linkedCase?.risk_score === "number"
-          ? linkedCase.risk_score
-          : typeof r.payload?.risk?.score === "number"
-          ? r.payload.risk.score
-          : matchedSnap?.cases?.risk_score ?? 15;
-
-      const status =
-        linkedCase?.status ||
-        r.payload?.sections?.overview?.status ||
-        (riskLevel === "HIGH" ? "FLAGGED" : "CLEARED");
-
-      const rawSpecimen =
-        r.storage_url ||
-        linkedCase?.storage_url ||
-        docImgMap.get(r.case_id) ||
-        r.payload?.document?.storage_url ||
-        r.payload?.sections?.documents?.[0]?.storage_url ||
-        matchedSnap?.cases?.storage_url;
-
-      const resolvedSpecimen = resolveSpecimenUrl(rawSpecimen, caseCode, docType);
-
-      formattedReports.push({
-        id: r.id,
-        case_id: r.case_id,
-        generated_by: r.generated_by,
-        format: r.format || "json",
-        payload: r.payload,
-        created_at: r.created_at,
-        storage_url: resolvedSpecimen,
-        storage_key: r.storage_key,
-        cases: {
-          id: r.case_id,
-          case_code: caseCode,
-          document_type: docType,
-          country_code: countryCode,
-          status,
-          risk_score: riskScore,
-          risk_level: riskLevel,
-          storage_url: resolvedSpecimen,
-          image_url: resolvedSpecimen,
-        },
-        generator: matchedProfile ?? matchedSnap?.generator ?? {
-          display_name: "Field Officer (Active)",
-          badge_id: "TG-OFF-702",
-        },
-      });
-
-      if (r.case_id) existingCaseIds.add(r.case_id);
-    }
-
-    // Ensure any live case in casesRes that doesn't yet have a report is also included
-    if (casesRes.data) {
-      for (const c of casesRes.data) {
-        if (!existingCaseIds.has(c.id)) {
-          const rawSpecimen = c.storage_url || docImgMap.get(c.id);
-          const resolvedSpecimen = resolveSpecimenUrl(rawSpecimen, c.case_code, c.document_type);
-          formattedReports.push({
-            id: `rep-${c.id}`,
-            case_id: c.id,
-            generated_by: null,
-            format: "json",
-            created_at: c.created_at,
-            storage_url: resolvedSpecimen,
-            payload: {
-              overview: {
-                case_code: c.case_code,
-                document_type: c.document_type,
-                country_code: c.country_code,
-                risk_level: c.risk_level,
-                risk_score: c.risk_score,
-                status: c.status,
-              },
-              document: {
-                storage_url: resolvedSpecimen,
-                document_type: c.document_type,
-                country_code: c.country_code,
-              },
-              risk: {
-                level: c.risk_level,
-                score: c.risk_score,
-              },
-            },
-            cases: {
-              id: c.id,
-              case_code: c.case_code,
-              document_type: c.document_type,
-              country_code: c.country_code,
-              status: c.status,
-              risk_score: c.risk_score,
-              risk_level: c.risk_level,
-              storage_url: resolvedSpecimen,
-              image_url: resolvedSpecimen,
-            },
-            generator: {
-              display_name: "Field Officer (Active)",
-              badge_id: "TG-OFF-702",
-            },
-          });
-          existingCaseIds.add(c.id);
-        }
-      }
-    }
-
-    // Merge live user-scanned cases so newly scanned documents immediately appear at Row 1 of Reports
-    try {
-      const userScanned = getUserScannedSpecimens();
-      if (userScanned.length > 0) {
-        const existingCodes = new Set(formattedReports.map((r) => r.cases?.case_code || r.case_id));
-        const userReports: ReportRow[] = [];
-        for (const u of userScanned) {
-          if (!existingCodes.has(u.case_code) && !existingCaseIds.has(u.id)) {
-            const resolvedImg = resolveSpecimenUrl(u.image_url, u.case_code, u.document_type);
-            userReports.push({
-              id: `usr-rep-${u.case_code}`,
-              case_id: u.id,
-              generated_by: AUTHORITATIVE_SYSTEM_ACTOR_ID,
-              format: "json",
-              created_at: u.created_at,
-              storage_url: resolvedImg,
-              cases: {
-                id: u.id,
-                case_code: u.case_code,
-                document_type: u.document_type,
-                country_code: u.country_code ?? null,
-                status: u.risk_level === "HIGH" ? "FLAGGED" : "CLEARED",
-                risk_score: u.risk_level === "HIGH" ? 85 : u.risk_level === "MEDIUM" ? 50 : 15,
-                risk_level: u.risk_level,
-                storage_url: resolvedImg,
-                image_url: resolvedImg,
-              },
-              generator: {
-                display_name: "Field Officer (Active)",
-                badge_id: "TG-OFF-702",
-              },
-              payload: {
-                overview: {
-                  case_code: u.case_code,
-                  document_type: u.document_type,
-                  country_code: u.country_code,
-                  risk_level: u.risk_level,
-                  risk_score: u.risk_level === "HIGH" ? 85 : 15,
-                },
-                document: {
-                  storage_url: resolvedImg,
-                  document_type: u.document_type,
-                  country_code: u.country_code,
-                },
-                risk: {
-                  level: u.risk_level,
-                  score: u.risk_level === "HIGH" ? 85 : 15,
-                },
-              },
-            });
-            existingCodes.add(u.case_code);
-            existingCaseIds.add(u.id);
-          }
-        }
-        if (userReports.length > 0) {
-          formattedReports.unshift(...userReports);
-        }
-      }
-    } catch (uErr) {
-      console.warn("[TrustGate] User scanned cases merge note in listReports:", uErr);
-    }
-
-    formattedReports.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-
-    if (formattedReports.length > 0) {
-      return formattedReports;
-    }
-  } catch (err) {
-    console.warn("[TrustGate] Remote listReports failed, falling back to authoritative database snapshot:", err);
   }
 
-  try {
-    const offline = await listReportsOffline();
-    if (offline && offline.length > 0) return offline;
-  } catch {}
+  if (repRes.error) {
+    throw repRes.error;
+  }
 
-  return AUTHORITATIVE_REPORTS_SNAPSHOT;
+  const rawReports = (repRes.data ?? []) as any[];
+  if (rawReports.length === 0) {
+    return [];
+  }
+
+  const caseIds = Array.from(new Set(rawReports.map((r) => r.case_id).filter(Boolean)));
+  const genIds = Array.from(new Set(rawReports.map((r) => r.generated_by).filter(Boolean)));
+
+  const [casesRes, docsRes, profilesRes] = await Promise.all([
+    caseIds.length
+      ? supabase
+          .from("cases")
+          .select("id,case_code,document_type,country_code,status,risk_score,risk_level,storage_url,created_at")
+          .in("id", caseIds)
+      : Promise.resolve({ data: [] as any[] }),
+    caseIds.length
+      ? supabase
+          .from("documents")
+          .select("case_id,document_type,storage_url,storage_key")
+          .in("case_id", caseIds)
+      : Promise.resolve({ data: [] as any[] }),
+    genIds.length
+      ? supabase
+          .from("profiles")
+          .select("id,display_name,badge_id")
+          .in("id", genIds)
+      : Promise.resolve({ data: [] as any[] }),
+  ]);
+
+  const caseMap = new Map<string, any>();
+  for (const c of casesRes.data ?? []) {
+    if (c.id) caseMap.set(c.id, c);
+  }
+
+  const docImgMap = new Map<string, { url?: string | null; key?: string | null }>();
+  for (const d of docsRes.data ?? []) {
+    if (d.case_id && (d.storage_url || d.storage_key)) {
+      docImgMap.set(d.case_id, { url: d.storage_url, key: d.storage_key });
+    }
+  }
+
+  const profileMap = new Map<string, any>();
+  for (const p of profilesRes.data ?? []) {
+    if (p.id) profileMap.set(p.id, p);
+  }
+
+  const formattedReports: ReportRow[] = rawReports.map((r) => {
+    const linkedCase = caseMap.get(r.case_id);
+    const matchedProfile = r.generated_by ? profileMap.get(r.generated_by) : null;
+    const docMedia = docImgMap.get(r.case_id);
+    const caseCode =
+      linkedCase?.case_code ||
+      r.payload?.case_code ||
+      r.payload?.sections?.overview?.case_code ||
+      `TG-CASE-${String(r.id).slice(0, 8)}`;
+
+    const docType =
+      linkedCase?.document_type ||
+      r.payload?.document?.document_type ||
+      r.payload?.sections?.overview?.document_type ||
+      "unknown";
+
+    const countryCode =
+      linkedCase?.country_code ||
+      r.payload?.document?.country_code ||
+      null;
+
+    const riskLevel =
+      linkedCase?.risk_level ||
+      r.payload?.risk?.level ||
+      r.payload?.sections?.overview?.risk_level ||
+      "MEDIUM";
+
+    const riskScore =
+      typeof linkedCase?.risk_score === "number"
+        ? linkedCase.risk_score
+        : typeof r.payload?.risk?.score === "number"
+        ? r.payload.risk.score
+        : null;
+
+    const status =
+      linkedCase?.status ||
+      r.payload?.sections?.overview?.status ||
+      "UNDER_REVIEW";
+
+    const storageUrl =
+      r.storage_url ||
+      linkedCase?.storage_url ||
+      docMedia?.url ||
+      null;
+
+    return {
+      id: r.id,
+      case_id: r.case_id,
+      generated_by: r.generated_by,
+      format: r.format || "json",
+      payload: r.payload,
+      created_at: r.created_at,
+      storage_url: storageUrl,
+      storage_key: r.storage_key || docMedia?.key || null,
+      cases: {
+        id: r.case_id,
+        case_code: caseCode,
+        document_type: docType,
+        country_code: countryCode,
+        status,
+        risk_score: riskScore,
+        risk_level: riskLevel,
+        storage_url: storageUrl,
+        image_url: storageUrl,
+      },
+      generator: matchedProfile ?? { display_name: "Authorized Operator", badge_id: null },
+    };
+  });
+
+  formattedReports.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  return formattedReports;
 }
 
 export async function fetchLiveAuditLogs(limit = 50): Promise<Array<{ id: string; time: string; msg: string; action: string; eventType: string }>> {
   try {
-    const res = await insforge.database
+    const res = await supabase
       .from("audit_logs")
       .select("id,action,event_type,result,metadata,created_at")
       .order("created_at", { ascending: false })
@@ -2498,7 +1714,7 @@ export async function listAuditLogs(filters?: {
   let remoteRows: AuditLogRow[] = [];
 
   try {
-    let q: any = insforge.database
+    let q: any = supabase
       .from("audit_logs")
       .select("id,actor_id,action,case_id,event_type,result,metadata,created_at")
       .order("created_at", { ascending: false })
@@ -2516,49 +1732,37 @@ export async function listAuditLogs(filters?: {
     console.warn("[TrustGate DB] fetch remote audit logs failed, falling back to local:", e);
   }
 
-  // Fetch local offline audit logs
-  let localRows: any[] = [];
-  try {
-    localRows = await listAuditLogsOffline();
-  } catch {}
-
-  // Merge remote + local by id
-  const map = new Map<string, AuditLogRow>();
-  for (const r of remoteRows) {
-    map.set(r.id, r);
+  let allLogs = isOfflineOrAirGap() ? await listAuditLogsOffline() : remoteRows;
+  if (isOfflineOrAirGap() && remoteRows.length > 0) {
+    const map = new Map<string, AuditLogRow>();
+    for (const r of remoteRows) map.set(r.id, r);
+    for (const l of allLogs) if (!map.has(l.id)) map.set(l.id, l);
+    allLogs = Array.from(map.values());
   }
-  for (const l of localRows) {
-    if (!map.has(l.id)) {
-      map.set(l.id, l);
-    }
-  }
-
-  const allLogs = Array.from(map.values());
-  // Sort descending by created_at
   allLogs.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
-  // Profile cache for known profiles
-  const profileMap: Record<string, { display_name: string }> = {
-    "d78d7bfa-d033-412d-8d20-987e0019467c": { display_name: "Admin" },
-    "1400f02a-dbaa-40d0-9e56-de2d00d30b88": { display_name: "Admin" },
-    "d10e0c8e-4eb6-4b4c-8e16-7e0037e1fe33": { display_name: "Officer Sarah Chen" },
-    "90cb3e0d-6bb6-435b-b9b2-8cf4afdbcbf8": { display_name: "Supervisor Marcus Vance" },
-    "eeafc303-c06b-46a5-b6b8-c38989520e9b": { display_name: "Border Intelligence Analyst" },
-    "06d9077b-2a97-460e-b6ed-38d6a16581c3": { display_name: "Officer Sarah Chen" },
-    "e49cf4a5-e63d-4cac-a54a-436f47da9e52": { display_name: "Supervisor" },
-    "59119414-9a9b-4b00-bade-16e0b1e11ed1": { display_name: "Analyst" },
-    "88c8e318-d3bd-475a-807f-c82a662c7424": { display_name: "Aditya singhania" },
-    "547d9029-d850-433c-8c8a-6ff271f6a40a": { display_name: "Nishant Agarwal" },
-    "b7299882-511a-4880-920e-833e2d2d0c40": { display_name: "vishu" },
-    "b1e31d7e-cd98-46a1-97ba-ce395c3a6b34": { display_name: "Debug Officer" },
-  };
+  const profileMap: Record<string, { display_name: string }> = {};
+  const neededActorIds = Array.from(new Set(allLogs.map((l) => l.actor_id).filter(Boolean) as string[]));
+  if (neededActorIds.length > 0 && !isOfflineOrAirGap()) {
+    try {
+      const { data: actorProfiles } = await supabase
+        .from("profiles")
+        .select("id,display_name")
+        .in("id", neededActorIds.slice(0, 100));
+      for (const p of actorProfiles ?? []) {
+        if (p.id && p.display_name) {
+          profileMap[p.id] = { display_name: p.display_name };
+        }
+      }
+    } catch {}
+  }
 
   // Try to resolve case_codes for any case_ids present in allLogs
   const caseIdToCodeMap = new Map<string, string>();
   const neededCaseIds = Array.from(new Set(allLogs.map((l) => l.case_id).filter(Boolean) as string[]));
   if (neededCaseIds.length > 0) {
     try {
-      const { data: casesData } = await insforge.database
+      const { data: casesData } = await supabase
         .from("cases")
         .select("id,case_code")
         .in("id", neededCaseIds.slice(0, 100));
@@ -2665,31 +1869,50 @@ export async function checkDatabaseIdentity(params: {
     let lastEncounter: DatabaseIdentityCheckResult["lastEncounter"] = null;
 
     if (docNum) {
-      const mrzMatch = await insforge.database
+      const mrzMatch = await supabase
         .from("mrz_results")
-        .select("case_id,document_number,created_at")
+        .select("document_id,document_number,created_at,documents!inner(case_id)")
         .ilike("document_number", `%${docNum}%`)
         .order("created_at", { ascending: false })
         .limit(5);
 
       if (mrzMatch.data && mrzMatch.data.length > 0) {
         priorCount = mrzMatch.data.length;
-        const priorCaseId = mrzMatch.data[0].case_id;
+        const firstMatch = mrzMatch.data[0] as {
+          document_id?: string | null;
+          case_id?: string | null;
+          documents?: { case_id?: string | null } | Array<{ case_id?: string | null }> | null;
+        };
+        const joinedDoc = Array.isArray(firstMatch.documents)
+          ? firstMatch.documents[0]
+          : firstMatch.documents;
+        let priorCaseId = firstMatch.case_id ?? joinedDoc?.case_id ?? null;
 
-        const caseData = await insforge.database
-          .from("cases")
-          .select("case_code,created_at,risk_score,status,officer_decision")
-          .eq("id", priorCaseId)
-          .maybeSingle();
+        if (!priorCaseId && firstMatch.document_id) {
+          const docRow = await supabase
+            .from("documents")
+            .select("case_id")
+            .eq("id", firstMatch.document_id)
+            .maybeSingle();
+          priorCaseId = (docRow.data as { case_id?: string | null } | null)?.case_id ?? null;
+        }
 
-        if (caseData.data) {
-          lastEncounter = {
-            caseCode: caseData.data.case_code,
-            createdAt: caseData.data.created_at,
-            riskScore: caseData.data.risk_score,
-            status: caseData.data.status,
-            officerDecision: caseData.data.officer_decision,
-          };
+        if (priorCaseId) {
+          const caseData = await supabase
+            .from("cases")
+            .select("case_code,created_at,risk_score,status,officer_decision")
+            .eq("id", priorCaseId)
+            .maybeSingle();
+
+          if (caseData.data) {
+            lastEncounter = {
+              caseCode: caseData.data.case_code,
+              createdAt: caseData.data.created_at,
+              riskScore: caseData.data.risk_score,
+              status: caseData.data.status as CaseStatus,
+              officerDecision: caseData.data.officer_decision,
+            };
+          }
         }
       }
     }

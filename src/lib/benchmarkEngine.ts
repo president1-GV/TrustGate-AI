@@ -1,4 +1,4 @@
-import { insforge, ensureAuthenticatedClient } from "@/lib/insforge";
+import { supabase, ensureAuthenticatedClient } from "@/lib/supabase";
 
 export interface ConfusionMatrix {
   tp: number; // True Positive
@@ -870,7 +870,7 @@ export function setCachedModelEvaluation(modelKey: string, data: Partial<CachedM
 }
 
 /**
- * Persist an evaluation result to the InsForge database (public.model_versions)
+ * Persist an evaluation result to the Supabase database (public.model_versions)
  * and locally in persistent storage for instantaneous resilience.
  */
 export async function saveModelEvaluationToDb(
@@ -909,7 +909,19 @@ export async function saveModelEvaluationToDb(
   setCachedModelEvaluation(modelKey, localRecord);
 
   // 2. Prepare payload for PostgreSQL
-  const payload: Record<string, any> = {
+  const payload: {
+    last_evaluated_at: string;
+    status: string;
+    precision?: number;
+    recall?: number;
+    f1?: number;
+    roc_auc?: number;
+    latency_ms?: number;
+    notes?: string;
+    version?: string;
+    dataset?: string;
+    display_name?: string;
+  } = {
     last_evaluated_at: timestamp,
     status: metrics.status || "production",
   };
@@ -926,7 +938,7 @@ export async function saveModelEvaluationToDb(
   try {
     await ensureAuthenticatedClient?.();
 
-    const fromObj = insforge.database.from("model_versions");
+    const fromObj = supabase.from("model_versions");
     if (fromObj && typeof (fromObj as any).update === "function") {
       const updateRes = await fromObj.update(payload).eq("key", modelKey);
 
@@ -934,7 +946,12 @@ export async function saveModelEvaluationToDb(
         console.warn(`[TrustGate] Warning updating model_versions for ${modelKey}:`, updateRes.error.message);
         // Fallback to insert if row was missing
         if (typeof (fromObj as any).insert === "function") {
-          await fromObj.insert([{ key: modelKey, ...payload }]);
+          await fromObj.insert([{
+            ...payload,
+            key: modelKey,
+            display_name: localRecord.display_name || modelKey,
+            version: localRecord.version || "1.0.0",
+          }]);
         }
       }
     }

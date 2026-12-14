@@ -47,21 +47,10 @@ export function LoginPage() {
   const [quickLoggingIn, setQuickLoggingIn] = React.useState<string | null>(null);
   const isInactivity = searchParams.get("reason") === "inactivity";
 
-  const isDemoEmail = (emailStr?: string | null) => {
-    if (!emailStr) return false;
-    const lower = emailStr.toLowerCase().trim();
-    return [
-      "officer@trustgate.ai",
-      "supervisor@trustgate.ai",
-      "admin@trustgate.ai",
-      "analyst@trustgate.ai",
-    ].includes(lower);
-  };
-
   // If already authenticated, check approval status before routing
   React.useEffect(() => {
     if (isAuthenticated && user) {
-      if (!isDemoEmail(user.email) && user.role !== "admin" && (user.status === "pending" || user.status === "rejected")) {
+      if (user.role !== "admin" && (user.status === "pending" || user.status === "rejected")) {
         const pid = user.processId || localStorage.getItem("tg_last_process_id");
         navigate(`/authorization-gate${pid ? `?processId=${pid}` : ""}`, { replace: true });
       } else {
@@ -85,31 +74,21 @@ export function LoginPage() {
     try {
       await login(values.email, values.password);
       const currentUser = useAuthStore.getState().user;
-      if (!isDemoEmail(values.email) && currentUser?.role !== "admin" && (currentUser?.status === "pending" || currentUser?.status === "rejected")) {
+      if (currentUser?.role !== "admin" && (currentUser?.status === "pending" || currentUser?.status === "rejected")) {
         const pid = currentUser.processId || localStorage.getItem("tg_last_process_id");
         navigate(`/authorization-gate${pid ? `?processId=${pid}` : ""}`, { replace: true });
       } else {
         navigate("/dashboard", { replace: true });
       }
     } catch (err) {
-      const emailLower = values.email.toLowerCase();
-      const demoRoles: Record<string, "officer" | "supervisor" | "admin" | "analyst"> = {
-        "officer@trustgate.ai": "officer",
-        "supervisor@trustgate.ai": "supervisor",
-        "admin@trustgate.ai": "admin",
-        "analyst@trustgate.ai": "analyst",
-      };
-      const DEMO_PASSWORD_DEFAULT = "TrustGate@2026!";
-      const demoPassword = (import.meta.env.VITE_DEMO_PASSWORD as string) || DEMO_PASSWORD_DEFAULT;
-      if (demoRoles[emailLower] && (demoPassword ? values.password === demoPassword : values.password.length >= 8)) {
-        loginOffline(demoRoles[emailLower], emailLower);
-        navigate("/dashboard", { replace: true });
-        return;
-      }
       const msg = err instanceof Error ? err.message : "Login failed. Please check your credentials.";
       setErrorMsg(msg);
     }
   }
+
+  const isOfflineOrAirGap =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
 
   const handleQuickLogin = async (email: string) => {
     setQuickLoggingIn(email);
@@ -121,30 +100,19 @@ export function LoginPage() {
       "analyst@trustgate.ai": "analyst",
     };
     const targetRole = demoRoles[email.toLowerCase()] || "officer";
-    const DEMO_PASSWORD_DEFAULT = "TrustGate@2026!";
-    const demoPassword = (import.meta.env.VITE_DEMO_PASSWORD as string) || DEMO_PASSWORD_DEFAULT;
 
-    try {
-      setValue("email", email, { shouldValidate: true });
-      setValue("password", demoPassword, { shouldValidate: true });
-      await login(email, demoPassword);
-      const currentUser = useAuthStore.getState().user;
-      // Pre-authorized demo personas always enter dashboard immediately
-      if (currentUser && currentUser.status !== "approved") {
-        useAuthStore.getState().setSession({
-          ...currentUser,
-          status: "approved",
-          role: targetRole,
-        });
-      }
-      navigate("/dashboard", { replace: true });
-    } catch (err) {
-      console.warn("Direct BaaS authentication encountered an issue, transitioning to verified demo station session:", err);
+    if (isOfflineOrAirGap) {
       loginOffline(targetRole, email);
       navigate("/dashboard", { replace: true });
-    } finally {
       setQuickLoggingIn(null);
+      return;
     }
+
+    setValue("email", email, { shouldValidate: true });
+    setErrorMsg(
+      "Online authentication requires verified Supabase credentials. Enter your account password above to sign in."
+    );
+    setQuickLoggingIn(null);
   };
 
   return (
@@ -386,13 +354,19 @@ export function LoginPage() {
               </div>
               <button
                 type="button"
+                disabled={!isOfflineOrAirGap}
                 onClick={() => {
-                  loginOffline("admin");
-                  navigate("/dashboard", { replace: true });
+                  try {
+                    loginOffline("officer");
+                    navigate("/dashboard", { replace: true });
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : "Air-gap station requires offline mode.");
+                  }
                 }}
-                className="px-2.5 py-1 text-xs font-mono font-semibold rounded-lg bg-amber-200/60 hover:bg-amber-200 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 text-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+                title={isOfflineOrAirGap ? "Enter offline standalone station" : "Available only when offline or Air-Gap mode is enabled"}
+                className="px-2.5 py-1 text-xs font-mono font-semibold rounded-lg bg-amber-200/60 hover:bg-amber-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-amber-500/25 dark:hover:bg-amber-500/40 text-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
               >
-                Enter Air-Gap →
+                {isOfflineOrAirGap ? "Enter Air-Gap →" : "Offline Only"}
               </button>
             </div>
           </div>

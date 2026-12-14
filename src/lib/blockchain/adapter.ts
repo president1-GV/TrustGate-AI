@@ -6,7 +6,7 @@
  * previous block hashes, and persists immutable records to PostgreSQL.
  */
 
-import { insforge, ensureAuthenticatedClient } from "@/lib/insforge";
+import { supabase, ensureAuthenticatedClient } from "@/lib/supabase";
 import { computeSha256 } from "@/lib/provenance";
 import { signManifestHash } from "./signing";
 import type { BlockchainAnchorRecord, EvidenceManifest } from "./types";
@@ -43,7 +43,7 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
    */
   private async getLatestBlockInfo(): Promise<{ sequence: number; hash: string }> {
     try {
-      const { data, error } = await insforge.database
+      const { data, error } = await supabase
         .from("blockchain_audit_anchors")
         .select("block_sequence, block_hash")
         .order("block_sequence", { ascending: false })
@@ -129,9 +129,9 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
     // 6. Persist to PostgreSQL `blockchain_audit_anchors`
     try {
       await ensureAuthenticatedClient();
-      const { data, error } = await insforge.database
+      const { data, error } = await supabase
         .from("blockchain_audit_anchors")
-        .insert([anchorRecord])
+        .insert([anchorRecord as any])
         .select("*")
         .maybeSingle();
 
@@ -141,7 +141,7 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
       }
 
       if (data) {
-        return data as BlockchainAnchorRecord;
+        return data as unknown as BlockchainAnchorRecord;
       }
     } catch (insertErr) {
       console.warn("[BlockchainAdapter] Persistent insert warning (falling back to memory record):", insertErr);
@@ -156,7 +156,7 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
   public async getAnchorByCaseId(caseId: string): Promise<BlockchainAnchorRecord | null> {
     try {
       await ensureAuthenticatedClient();
-      const { data, error } = await insforge.database
+      const { data, error } = await supabase
         .from("blockchain_audit_anchors")
         .select("*")
         .eq("case_id", caseId)
@@ -165,7 +165,7 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
         .maybeSingle();
 
       if (!error && data) {
-        return data as BlockchainAnchorRecord;
+        return data as unknown as BlockchainAnchorRecord;
       }
     } catch (err) {
       console.warn("[BlockchainAdapter] getAnchorByCaseId error:", err);
@@ -179,7 +179,7 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
   public async getAnchorByDocHash(docHash: string): Promise<BlockchainAnchorRecord | null> {
     try {
       await ensureAuthenticatedClient();
-      const { data, error } = await insforge.database
+      const { data, error } = await supabase
         .from("blockchain_audit_anchors")
         .select("*")
         .eq("document_hash", docHash)
@@ -188,7 +188,7 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
         .maybeSingle();
 
       if (!error && data) {
-        return data as BlockchainAnchorRecord;
+        return data as unknown as BlockchainAnchorRecord;
       }
     } catch (err) {
       console.warn("[BlockchainAdapter] getAnchorByDocHash error:", err);

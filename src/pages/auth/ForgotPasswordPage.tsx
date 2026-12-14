@@ -22,6 +22,7 @@ export function ForgotPasswordPage() {
   const { theme, toggleTheme } = useTheme();
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [sent, setSent] = React.useState(false);
+  const [sentEmail, setSentEmail] = React.useState("");
 
   const {
     register,
@@ -36,6 +37,7 @@ export function ForgotPasswordPage() {
     setErrorMsg(null);
     try {
       await sendPasswordReset(values.email);
+      setSentEmail(values.email);
       setSent(true);
     } catch (err) {
       const msg =
@@ -111,9 +113,17 @@ export function ForgotPasswordPage() {
                 <CheckCircle2 className="h-5 w-5 flex-shrink-0 mt-0.5" />
                 <div>
                   <AlertTitle className="text-xs">Reset code dispatched</AlertTitle>
-                  <AlertDescription className="text-xs">
-                    Check your official inbox for a password reset email. Follow the secure link
-                    to set a new password. The code expires shortly for security compliance.
+                  <AlertDescription className="text-xs space-y-2">
+                    <p>
+                      Check your official inbox for a password reset email. Enter the verification code or follow the reset link
+                      to set a new password. The code expires shortly for security compliance.
+                    </p>
+                    <Link
+                      to={`/reset-password${sentEmail ? `?email=${encodeURIComponent(sentEmail)}` : ""}`}
+                      className="inline-block font-semibold text-signal-blue hover:underline"
+                    >
+                      Continue to password reset →
+                    </Link>
                   </AlertDescription>
                 </div>
               </div>

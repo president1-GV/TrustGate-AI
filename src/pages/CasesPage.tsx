@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Separator } from "@/components/ui/Separator";
 import { listCasesForManagement, getUserScannedSpecimens, type CaseRow, type CaseStatus, type RiskLevel } from "@/lib/db";
-import { insforge } from "@/lib/insforge";
+import { subscribeToRealtimeTable } from "@/lib/supabase";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
 import { cn, formatDate, statusColor, riskColor } from "@/lib/utils";
 
@@ -92,20 +92,11 @@ export function CasesPage() {
     };
     window.addEventListener("storage", onStorage);
 
-    async function setupRealtime() {
-      try {
-        if ((insforge as any).realtime?.connect) {
-          await (insforge as any).realtime.connect();
-          await (insforge as any).realtime.subscribe("cases");
-          (insforge as any).realtime.on("case_created", onUpdate);
-          (insforge as any).realtime.on("case_updated", onUpdate);
-          (insforge as any).realtime.on("cases_changed", onUpdate);
-        }
-      } catch (e) {
-        console.info("[TrustGate] Cases Realtime WebSocket operating with active live polling:", e);
-      }
-    }
-    setupRealtime();
+    const unsubscribeRealtime = subscribeToRealtimeTable(
+      "cases-page-sync",
+      "cases",
+      () => onUpdate()
+    );
 
     return () => {
       active = false;
@@ -114,18 +105,22 @@ export function CasesPage() {
       window.removeEventListener("tg:db_updated", onUpdate);
       window.removeEventListener("tg:new_alert", onUpdate);
       window.removeEventListener("storage", onStorage);
+      unsubscribeRealtime();
       if (bc) bc.close();
     };
   }, [refetch]);
 
   const liveCases = React.useMemo(() => {
-    const userScanned = getUserScannedSpecimens();
+    const isOfflineOrAirGap =
+      (typeof navigator !== "undefined" && !navigator.onLine) ||
+      (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+    const userScanned = isOfflineOrAirGap ? getUserScannedSpecimens() : [];
     const remoteCases = data ?? [];
     const list: CaseRow[] = [];
     const existingCodes = new Set<string>();
     const existingIds = new Set<string>();
 
-    // 1. User-scanned cases from live inspection scanner take top priority
+    // 1. Offline air-gap scanned specimens only when offline
     for (const u of userScanned) {
       if (existingCodes.has(u.case_code) || existingIds.has(u.id)) continue;
       existingCodes.add(u.case_code);

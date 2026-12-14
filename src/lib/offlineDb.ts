@@ -1,7 +1,7 @@
 /**
  * TrustGate AI — Real-Time Offline Database Engine (IndexedDB)
  * Ensures 100% autonomous, air-gapped operations when disconnected from the internet
- * or when the InsForge remote BaaS is unreachable.
+ * or when Supabase remote connectivity is unavailable offline.
  *
  * Maintains real screening cases, extracted OCR fields, MRZ data, tampering regions,
  * FaceForensics++ biometric metrics, explainable failure findings, and immutable audit logs.
@@ -1191,7 +1191,7 @@ export async function listCasesForDashboardOffline(): Promise<DashboardSummary> 
               is_demo: false,
               officer_decision: snap.status === "CLEARED" ? "CLEARED" : null,
               decision_timestamp: snap.status === "CLEARED" ? snap.created_at : null,
-              notes: "Authoritative InsForge database screening record.",
+              notes: "Local offline screening record.",
               storage_url: resolveSpecimenUrl(snap.image_url, snap.case_code, snap.document_type),
               image_url: resolveSpecimenUrl(snap.image_url, snap.case_code, snap.document_type),
               profiles: { display_name: "Field Officer (Active)", badge_id: "TG-OFF-702" },
@@ -1244,7 +1244,7 @@ export async function listCasesForDashboardOffline(): Promise<DashboardSummary> 
       todayStart.setHours(0, 0, 0, 0);
       const todayIso = todayStart.toISOString();
 
-      const totalCases = Math.max(all.length, 143);
+      const totalCases = all.length;
       const todayCases = all.filter((c) => c.created_at >= todayIso).length;
       const highRiskCount = all.filter((c) => c.risk_level === "HIGH").length;
       const mediumRiskCount = all.filter((c) => c.risk_level === "MEDIUM").length;
@@ -1635,10 +1635,10 @@ export async function getOfflineDbStats(): Promise<{
       tx.oncomplete = () => {
         // Pending CASE_CREATED items count towards total if not already counted in casesCount
         const pendingNew = syncQueueItems.filter((i) => i.type === "CASE_CREATED").length;
-        const total = Math.max(casesCount, 143, 143 + pendingNew);
+        const total = casesCount + pendingNew;
         resolve({
           totalCases: total,
-          totalAuditLogs: Math.max(auditsCount, 171),
+          totalAuditLogs: auditsCount,
           pendingSyncCount: syncCount,
           isAvailable: true,
         });
@@ -1646,8 +1646,8 @@ export async function getOfflineDbStats(): Promise<{
 
       tx.onerror = () => {
         resolve({
-          totalCases: 143,
-          totalAuditLogs: 171,
+          totalCases: 0,
+          totalAuditLogs: 0,
           pendingSyncCount: 0,
           isAvailable: false,
         });
@@ -1655,8 +1655,8 @@ export async function getOfflineDbStats(): Promise<{
     });
   } catch {
     return {
-      totalCases: 143,
-      totalAuditLogs: 171,
+      totalCases: 0,
+          totalAuditLogs: 0,
       pendingSyncCount: 0,
       isAvailable: false,
     };
@@ -1666,7 +1666,7 @@ export async function getOfflineDbStats(): Promise<{
 /**
  * Synchronize local IndexedDB with remote PostgreSQL database and persistent specimens.
  * Puts all live cases from PostgreSQL and local storage into IndexedDB so that
- * the local database contains all 143+ active cases locally.
+ * the local database mirrors active cases locally for offline operations.
  */
 export async function syncLocalDbWithRemote(): Promise<number> {
   if (typeof indexedDB === "undefined") return 0;
@@ -1678,8 +1678,8 @@ export async function syncLocalDbWithRemote(): Promise<number> {
     // If online, fetch authoritative cases from PostgreSQL
     if (typeof navigator !== "undefined" && navigator.onLine) {
       try {
-        const { insforge } = await import("./insforge");
-        const res = await insforge.database
+        const { supabase } = await import("./supabase");
+        const res = await supabase
           .from("cases")
           .select(
             "id,case_code,created_by,assigned_to,document_type,country_code,status,risk_score,risk_level,processing_time_ms,review_status,priority,is_demo,officer_decision,decision_timestamp,notes,created_at,updated_at,storage_url,image_url,ai_risk_score"
@@ -1711,7 +1711,7 @@ export async function syncLocalDbWithRemote(): Promise<number> {
       is_demo: false,
       officer_decision: s.status === "CLEARED" ? "CLEARED" : null,
       decision_timestamp: s.status === "CLEARED" ? s.created_at : null,
-      notes: "Authoritative InsForge database screening record.",
+      notes: "Local offline screening record.",
       created_at: s.created_at,
       updated_at: s.created_at,
       storage_url: resolveSpecimenUrl(s.image_url, s.case_code, s.document_type),
@@ -1785,8 +1785,8 @@ export async function syncLocalDbWithRemote(): Promise<number> {
     // Also sync remote audit_logs into IndexedDB so local DB has 100% of audit history
     if (typeof navigator !== "undefined" && navigator.onLine) {
       try {
-        const { insforge } = await import("./insforge");
-        const aRes = await insforge.database
+        const { supabase } = await import("./supabase");
+        const aRes = await supabase
           .from("audit_logs")
           .select("id,actor_id,action,case_id,event_type,result,metadata,created_at")
           .order("created_at", { ascending: false })
@@ -1877,7 +1877,7 @@ export async function sweepExpiredCasesOffline(params: {
 }
 
 /**
- * Synchronize queued offline cases and status changes to the remote InsForge database.
+ * Synchronize queued offline cases and status changes to Supabase.
  */
 export async function flushSyncQueue(): Promise<{ synced: number; failed: number }> {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -1901,104 +1901,29 @@ export async function flushSyncQueue(): Promise<{ synced: number; failed: number
     for (const item of items) {
       try {
         if (item.type === "CASE_CREATED" && item.payload) {
-          const { insforge } = await import("./insforge");
-          const p = item.payload;
-          const res = p.result;
-
-          // Check if case already exists in PostgreSQL
-          const existing = await insforge.database
-            .from("cases")
-            .select("id")
-            .eq("case_code", p.caseCode)
-            .maybeSingle();
-
-          if (!existing.data) {
-            const validUserId = resolveValidActorId(p.userId);
-            const priority =
-              res?.risk?.level === "HIGH"
-                ? res?.risk?.score >= 85
-                  ? "CRITICAL"
-                  : "HIGH"
-                : res?.risk?.level === "MEDIUM"
-                ? "NORMAL"
-                : "LOW";
-
-            const caseInsert = await insforge.database.from("cases").insert([
-              {
-                case_code: p.caseCode,
-                created_by: validUserId,
-                assigned_to: validUserId,
-                document_type: res?.docDetect?.documentType || "id",
-                country_code: p.countryCode ?? null,
-                status: "UNDER_REVIEW",
-                risk_score: Math.round(res?.risk?.score ?? 20),
-                risk_level: res?.risk?.level ?? "LOW",
-                processing_time_ms: Math.round(res?.totalMs ?? 1500),
-                review_status: "OPEN",
-                priority,
-                is_demo: !!p.isDemo,
-                ai_risk_score: Math.round(res?.risk?.score ?? 20),
-              },
-            ]).select("id").maybeSingle();
-
-            if (caseInsert.data?.id) {
-              const remoteCaseId = caseInsert.data.id;
-              await insforge.database.from("documents").insert([
-                {
-                  case_id: remoteCaseId,
-                  document_type: res?.docDetect?.documentType || "id",
-                  country_code: p.countryCode ?? null,
-                  image_quality_score: Math.round(res?.imageQuality?.score ?? 90),
-                  image_width: p.imageWidth ?? 1280,
-                  image_height: p.imageHeight ?? 720,
-                  processing_status: "COMPLETED",
-                  storage_bucket: p.storageBucket ?? "documents",
-                  storage_key: p.storageKey ?? null,
-                  storage_url: p.storageUrl ?? null,
-                  mime_type: p.mime ?? "image/jpeg",
-                  file_size_bytes: p.fileSizeBytes ?? 0,
-                  document_hash: res?.provenance?.documentHash ?? null,
-                  processing_run_id: res?.provenance?.processingRunId ?? null,
-                },
-              ]);
-            }
+          const { ensureAuthenticatedClient, invokeAuthorizedFunction } = await import("./supabase");
+          const token = await ensureAuthenticatedClient();
+          if (!token) {
+            failed++;
+            continue;
           }
-
-          // Ensure it's in local cases store so cases count is immediately consistent
-          await new Promise<void>((rLocal) => {
-            const cTx = db.transaction("cases", "readwrite");
-            const cStore = cTx.objectStore("cases");
-            const checkReq = cStore.get(item.case_id || p.caseCode);
-            checkReq.onsuccess = () => {
-              if (!checkReq.result) {
-                cStore.put({
-                  id: item.case_id || p.caseCode || genId(),
-                  case_code: p.caseCode,
-                  created_by: (p.userId && p.userId !== "1400f02a-dbaa-40d0-9e56-de2d00d30b88" ? p.userId : "1400f02a-dbaa-40d0-9e56-de2d00d30b88"),
-                  assigned_to: (p.userId && p.userId !== "1400f02a-dbaa-40d0-9e56-de2d00d30b88" ? p.userId : "1400f02a-dbaa-40d0-9e56-de2d00d30b88"),
-                  document_type: res?.docDetect?.documentType || "passport",
-                  country_code: p.countryCode ?? null,
-                  status: "UNDER_REVIEW",
-                  risk_score: Math.round(res?.risk?.score ?? 20),
-                  risk_level: res?.risk?.level ?? "LOW",
-                  processing_time_ms: Math.round(res?.totalMs ?? 1500),
-                  review_status: "OPEN",
-                  priority: res?.risk?.level === "HIGH" ? "HIGH" : "NORMAL",
-                  is_demo: !!p.isDemo,
-                  ai_risk_score: Math.round(res?.risk?.score ?? 20),
-                  created_at: item.created_at || new Date().toISOString(),
-                  updated_at: item.created_at || new Date().toISOString(),
-                  storage_url: p.storageUrl ?? null,
-                  image_url: p.storageUrl ?? null,
-                });
-              }
-              rLocal();
-            };
-            checkReq.onerror = () => rLocal();
+          const p = item.payload;
+          await invokeAuthorizedFunction("create-screening-case", {
+            caseCode: p.caseCode,
+            result: p.result,
+            isDemo: Boolean(p.isDemo),
+            storageUrl: p.storageUrl,
+            storageKey: p.storageKey,
+            storageBucket: p.storageBucket,
+            mime: p.mime,
+            fileSizeBytes: p.fileSizeBytes,
+            imageWidth: p.imageWidth,
+            imageHeight: p.imageHeight,
+            countryCode: p.countryCode,
           });
         } else if (item.type === "CASE_STATUS_UPDATE" && item.case_id && item.patch) {
-          const { insforge } = await import("./insforge");
-          await insforge.database
+          const { supabase } = await import("./supabase");
+          await supabase
             .from("cases")
             .update(item.patch)
             .or(`id.eq.${item.case_id},case_code.eq.${item.case_id}`);

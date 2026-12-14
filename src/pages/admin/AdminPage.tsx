@@ -24,29 +24,29 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Separator } from "@/components/ui/Separator";
-import { insforge } from "@/lib/insforge";
+import { supabase } from "@/lib/supabase";
 import { listCasesForDashboard } from "@/lib/db";
 import { getOfflineDbStats } from "@/lib/offlineDb";
 import { cn, formatTimeAgo } from "@/lib/utils";
 
 async function fetchAdminSummary() {
   const [usersRes, casesRes, auditRes, modelRes, requestsRes, dashboardSummary, offlineStats] = await Promise.all([
-    insforge.database.from("profiles").select("id").limit(1000),
-    insforge.database.from("cases").select("id,status,risk_level,created_at").order("created_at", { ascending: false }).limit(1000),
-    insforge.database.from("audit_logs").select("id,action,actor_id,created_at").order("created_at", { ascending: false }).limit(20),
-    insforge.database.from("model_versions").select("*"),
-    insforge.database.from("member_access_requests").select("id,status"),
+    supabase.from("profiles").select("id").limit(1000),
+    supabase.from("cases").select("id,status,risk_level,created_at").order("created_at", { ascending: false }).limit(1000),
+    supabase.from("audit_logs").select("id,action,actor_id,created_at").order("created_at", { ascending: false }).limit(20),
+    supabase.from("model_versions").select("*"),
+    supabase.from("member_access_requests").select("id,status"),
     listCasesForDashboard().catch(() => null),
     getOfflineDbStats().catch(() => null),
   ]);
 
   const totalUsers = (usersRes.data ?? []).length;
   const allCases = casesRes.data ?? [];
+  const isOffline = (typeof navigator !== "undefined" && !navigator.onLine) || (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
   const baseTotal = Math.max(
     allCases.length,
     dashboardSummary?.totalCases ?? 0,
-    offlineStats?.totalCases ?? 0,
-    143
+    isOffline ? (offlineStats?.totalCases ?? 0) : 0
   );
   const highRisk = Math.max(
     allCases.filter((c) => c.risk_level === "HIGH").length,
@@ -336,9 +336,9 @@ export function AdminPage() {
               { label: "Platform", value: "TrustGate AI Billion" },
               { label: "Version", value: "2.0.0 Enterprise" },
               { label: "Deployment Standard", value: "ICAO-9303 Enterprise" },
-              { label: "Backend", value: "InsForge" },
+              { label: "Backend", value: "Supabase" },
               { label: "Database", value: "Postgres (RLS enforced)" },
-              { label: "Auth", value: "InsForge Auth + RBAC" },
+              { label: "Auth", value: "Supabase Auth + RBAC" },
               { label: "TRUSTFUSION RISK ENGINE", value: "9-Stage Multi-Modal (MIDV-2020 & FaceForensics++)" },
               { label: "Frontend", value: "React 18 + Vite + TypeScript" },
               { label: "Deployment", value: "Vercel Enterprise Tier" },

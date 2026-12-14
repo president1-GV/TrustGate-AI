@@ -7,9 +7,8 @@ afterEach(() => {
   cleanup();
 });
 
-// ── InsForge SDK mock ────────────────────────────────────────────────────────
-// ── InsForge SDK mock ────────────────────────────────────────────────────────
-vi.mock("@insforge/sdk", () => {
+// ── Supabase SDK mock ────────────────────────────────────────────────────────
+vi.mock("@supabase/supabase-js", () => {
   let inMemoryData: any[] = [];
 
   const buildChain = (overrides: Record<string, unknown> = {}) => {
@@ -36,6 +35,13 @@ vi.mock("@insforge/sdk", () => {
         return buildChain({
           then: (resolve: (v: unknown) => unknown) =>
             Promise.resolve({ data: updated, error: null }).then(resolve),
+        });
+      },
+      upsert: (rows: any) => {
+        const arr = Array.isArray(rows) ? rows : [rows];
+        return buildChain({
+          then: (resolve: (v: unknown) => unknown) =>
+            Promise.resolve({ data: arr, error: null }).then(resolve),
         });
       },
       delete: () => chain,
@@ -70,34 +76,64 @@ vi.mock("@insforge/sdk", () => {
 
   const authMock = {
     getUser: vi.fn(() => Promise.resolve({ data: { user: null }, error: null })),
-    signInWithPassword: vi.fn(() => Promise.resolve({ data: {}, error: null })),
-    signUp: vi.fn(() => Promise.resolve({ data: {}, error: null })),
+    getSession: vi.fn(() => Promise.resolve({ data: { session: null }, error: null })),
+    refreshSession: vi.fn(() => Promise.resolve({ data: { session: null, user: null }, error: null })),
+    signInWithPassword: vi.fn(() => Promise.resolve({ data: { user: null, session: null }, error: null })),
+    signUp: vi.fn(() => Promise.resolve({ data: { user: null, session: null }, error: null })),
     signOut: vi.fn(() => Promise.resolve({ error: null })),
-    resetPasswordForEmail: vi.fn(() => Promise.resolve({ error: null })),
-    updateUser: vi.fn(() => Promise.resolve({ data: {}, error: null })),
+    resetPasswordForEmail: vi.fn(() => Promise.resolve({ data: {}, error: null })),
+    verifyOtp: vi.fn(() => Promise.resolve({ data: { user: null, session: null }, error: null })),
+    exchangeCodeForSession: vi.fn(() => Promise.resolve({ data: { session: null }, error: null })),
+    updateUser: vi.fn(() => Promise.resolve({ data: { user: null }, error: null })),
     onAuthStateChange: vi.fn(() => ({
       data: { subscription: { unsubscribe: vi.fn() } },
     })),
   };
 
-  const realtimeMock = {
-    connect: vi.fn(),
-    subscribe: vi.fn(() => vi.fn()),
-    publish: vi.fn(() => Promise.resolve()),
+  const channelMock: any = {
+    on: vi.fn(() => channelMock),
+    subscribe: vi.fn((cb?: (status: string) => void) => {
+      if (typeof cb === "function") cb("SUBSCRIBED");
+      return channelMock;
+    }),
   };
 
   const clientMock = {
     auth: authMock,
-    realtime: realtimeMock,
     from: vi.fn(() => buildChain()),
-    database: { from: vi.fn(() => buildChain()) },
+    rpc: vi.fn(() => Promise.resolve({ data: "officer", error: null })),
     storage: {
       from: vi.fn(() => ({
-        upload: vi.fn(() => Promise.resolve({ data: {}, error: null })),
-        getPublicUrl: vi.fn(() => ({ data: { publicUrl: "" } })),
+        upload: vi.fn((key: string) => Promise.resolve({ data: { path: key }, error: null })),
+        download: vi.fn(() => Promise.resolve({ data: null, error: { message: "Not found" } })),
+        createSignedUrl: vi.fn(() => Promise.resolve({ data: null, error: { message: "Not found" } })),
       })),
     },
-    rpc: vi.fn(() => Promise.resolve({ data: "officer", error: null })),
+    functions: {
+      invoke: vi.fn((fnName: string, opts?: any) => {
+        if (fnName === "create-screening-case") {
+          return Promise.resolve({
+            data: {
+              caseId: "mock-case-uuid",
+              caseCode: opts?.body?.caseCode ?? "TG-MOCK",
+              documentId: "mock-doc-uuid",
+              reportId: "mock-report-uuid",
+              reportStatus: "READY",
+            },
+            error: null,
+          });
+        }
+        if (fnName === "generate-report") {
+          return Promise.resolve({
+            data: { reportId: "mock-report-uuid", caseId: opts?.body?.caseId, format: "json" },
+            error: null,
+          });
+        }
+        return Promise.resolve({ data: { success: true }, error: null });
+      }),
+    },
+    channel: vi.fn(() => channelMock),
+    removeChannel: vi.fn(),
   };
 
   return {

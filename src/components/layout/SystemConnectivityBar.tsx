@@ -15,7 +15,7 @@ import {
   listCasesForDashboard,
 } from "@/lib/db";
 import { checkMidvHealth } from "@/lib/midvService";
-import { insforge } from "@/lib/insforge";
+import { subscribeToRealtimeTable } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
 export function SystemConnectivityBar() {
@@ -26,8 +26,8 @@ export function SystemConnectivityBar() {
     return localStorage.getItem("tg_simulate_airgap") === "true";
   });
   const [dbStats, setDbStats] = React.useState({
-    totalCases: 143,
-    totalAuditLogs: 171,
+    totalCases: 0,
+    totalAuditLogs: 0,
     pendingSyncCount: 0,
     isAvailable: true,
   });
@@ -134,22 +134,17 @@ export function SystemConnectivityBar() {
     };
     window.addEventListener("storage", onStorage);
 
-    async function setupRealtime() {
-      try {
-        if ((insforge as any).realtime?.connect) {
-          await (insforge as any).realtime.connect();
-          await (insforge as any).realtime.subscribe("cases");
-          (insforge as any).realtime.on("case_created", handleDbChange);
-          (insforge as any).realtime.on("case_updated", handleDbChange);
-          (insforge as any).realtime.on("cases_changed", handleDbChange);
-        }
-      } catch {}
-    }
-    setupRealtime();
+    const unsubscribeRealtime = subscribeToRealtimeTable(
+      "connectivity-cases-sync",
+      "cases",
+      () => {
+        handleDbChange();
+      }
+    );
 
     const poll = setInterval(() => {
       refreshDbStats();
-    }, 3000);
+    }, 10000);
 
     return () => {
       window.removeEventListener("online", handleOnline);
@@ -159,6 +154,7 @@ export function SystemConnectivityBar() {
       window.removeEventListener("cases_changed", handleDbChange);
       window.removeEventListener("storage", onStorage);
       if (bc) bc.close();
+      unsubscribeRealtime();
       clearInterval(poll);
     };
   }, [refreshDbStats, checkEngine]);

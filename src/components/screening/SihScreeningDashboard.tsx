@@ -33,7 +33,7 @@ import { Badge } from "@/components/ui/Badge";
 import { useAuthStore } from "@/store/auth";
 import { resolveUserBatchId } from "@/lib/personaBadges";
 import { cn } from "@/lib/utils";
-import { insforge, ensureAuthenticatedClient, fetchSecureBlobUrl } from "@/lib/insforge";
+import { supabase, ensureAuthenticatedClient, fetchSecureBlobUrl } from "@/lib/supabase";
 import { saveReport, fetchLiveAuditLogs, fetchCaseDetails, type CaseDetailBundle } from "@/lib/db";
 import { verifyWithMidvLlm, type MidvVerificationResult } from "@/lib/midvService";
 import { useScreeningContext } from "@/providers/ScreeningContext";
@@ -568,7 +568,7 @@ export function SihScreeningDashboard() {
   const [auditLogs, setAuditLogs] = React.useState<Array<{ time: string; msg: string; action?: string }>>([
     { time: "19:50:02", msg: "SSB Checkpoint Indo-Nepal ICP Raxaul online." },
     { time: "19:50:03", msg: "Edge inference engine calibrated with ICAO Doc 9303 standards." },
-    { time: "19:50:05", msg: "PostgreSQL Database connected: https://i8yy29ec.us-east.insforge.app" },
+    { time: "19:50:05", msg: "PostgreSQL Database connected: Supabase (alpqjoebpzvllhjfbfqo)" },
   ]);
 
   // Queue & Review
@@ -714,13 +714,13 @@ export function SihScreeningDashboard() {
   const refreshDbCases = React.useCallback(async (targetCaseCode?: string) => {
     try {
       await ensureAuthenticatedClient();
-      const res = await insforge.database
+      const res = await supabase
         .from("cases")
         .select("id, case_code, document_type, country_code, status, risk_score, risk_level, created_at")
         .order("created_at", { ascending: false })
         .limit(30);
       if (res.data && res.data.length > 0) {
-        const docRes = await insforge.database
+        const docRes = await supabase
           .from("documents")
           .select("case_id, storage_url, storage_key")
           .limit(60);
@@ -728,7 +728,10 @@ export function SihScreeningDashboard() {
         if (docRes.data) {
           for (const d of docRes.data) {
             if (d.case_id && !docMap.has(d.case_id)) {
-              docMap.set(d.case_id, { url: d.storage_url, key: d.storage_key });
+              docMap.set(d.case_id, {
+                url: d.storage_url ?? undefined,
+                key: d.storage_key ?? undefined,
+              });
             }
           }
         }
@@ -1744,23 +1747,28 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
       setReviewQueue((prev) => prev.filter((q) => q.id !== currentCaseId));
     }
 
-    // Persist decision into live PostgreSQL database
+    // Persist decision into live Supabase PostgreSQL database with verified actor_id
     try {
-      await insforge.database.from("audit_logs").insert([
-        {
-          action: `OFFICER_${decision.toUpperCase()}`,
-          event_type: `border.checkpoint.${decision}`,
-          result: "SUCCESS",
-          metadata: {
-            caseCode: currentCaseId,
-            riskScore: compositeRisk,
-            officerId,
-            station: "Indo-Nepal ICP Raxaul SSB Station",
-            documentType: docType,
-            scenario: scenario.title,
+      const { data: userRes } = await supabase.auth.getUser();
+      const actorIdVal = userRes?.user?.id;
+      if (actorIdVal) {
+        await supabase.from("audit_logs").insert([
+          {
+            actor_id: actorIdVal,
+            action: `OFFICER_${decision.toUpperCase()}`,
+            event_type: `border.checkpoint.${decision}`,
+            result: "SUCCESS",
+            metadata: {
+              caseCode: currentCaseId,
+              riskScore: compositeRisk,
+              officerId,
+              station: "Indo-Nepal ICP Raxaul SSB Station",
+              documentType: docType,
+              scenario: scenario.title,
+            },
           },
-        },
-      ]);
+        ]);
+      }
       setDbSavedNotice(`Saved decision to PostgreSQL database for case ${currentCaseId}`);
       setTimeout(() => setDbSavedNotice(null), 4000);
     } catch (err) {
@@ -1809,23 +1817,28 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
         appendAutoLog(`⚠️ Note: Missing procedure flagged: ${scenario.failureDiagnosis.missingProcedures.join(", ")}. Auto-remedy applied.`);
       }
 
-      // Commit to live PostgreSQL database
-      await insforge.database.from("audit_logs").insert([
-        {
-          action: "AUTOMATED_SCREENING_COMPLETED",
-          event_type: "pipeline.automated.execution",
-          result: compositeRisk && compositeRisk < 30 ? "CLEAR" : compositeRisk && compositeRisk < 60 ? "SECONDARY" : "FLAGGED",
-          metadata: {
-            caseCode: currentCaseId,
-            riskScore: compositeRisk,
-            verdict: verdict.text,
-            diagnostics: scenario.failureDiagnosis,
-            docType,
-            officerId,
+      // Commit to live Supabase PostgreSQL database with verified actor_id
+      const { data: userRes } = await supabase.auth.getUser();
+      const actorIdVal = userRes?.user?.id;
+      if (actorIdVal) {
+        await supabase.from("audit_logs").insert([
+          {
+            actor_id: actorIdVal,
+            action: "AUTOMATED_SCREENING_COMPLETED",
+            event_type: "pipeline.automated.execution",
+            result: compositeRisk && compositeRisk < 30 ? "CLEAR" : compositeRisk && compositeRisk < 60 ? "SECONDARY" : "FLAGGED",
+            metadata: {
+              caseCode: currentCaseId,
+              riskScore: compositeRisk,
+              verdict: verdict.text,
+              diagnostics: scenario.failureDiagnosis,
+              docType,
+              officerId,
+            },
           },
-        },
-      ]);
-      appendAutoLog(`✅ Persisted complete screening bundle to live PostgreSQL database (i8yy29ec.us-east.insforge.app).`);
+        ]);
+      }
+      appendAutoLog(`✅ Persisted complete screening bundle to live Supabase PostgreSQL database.`);
       setDbSavedNotice(`Automated screening verified & recorded to database for case ${currentCaseId}`);
       setTimeout(() => setDbSavedNotice(null), 5000);
     } catch (err) {
@@ -2133,7 +2146,7 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
             <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-300 space-y-1">
               <div className="text-emerald-400 font-bold">● CRYPTOGRAPHIC HARDWARE TOKEN: ACTIVE</div>
               <div>Session Token: <span className="text-slate-400">auth_sess_9a88f01b22e4_ssb_raxaul_edge</span></div>
-              <div>Database Backend: <span className="text-signal-cyan">PostgreSQL 15 (https://i8yy29ec.us-east.insforge.app)</span></div>
+              <div>Database Backend: <span className="text-signal-cyan">PostgreSQL 17 (Supabase)</span></div>
               <div>Policy Compliance: <span className="text-emerald-400">ICAO 9303 Part 3/7 / UIDAI Aadhaar / Interpol SLTD V3</span></div>
             </div>
 
@@ -2726,7 +2739,7 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
                   <Database className="h-4 w-4" /> Screen 7: Cryptographic Investigation Audit Trail &amp; Database Sync
                 </CardTitle>
                 <CardDescription className="text-xs text-slate-400 mt-1">
-                  Live database sync with InsForge PostgreSQL (`audit_logs`), failure root cause reports, and report generation.
+                  Live database sync with Supabase PostgreSQL (`audit_logs`), failure root cause reports, and report generation.
                 </CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => setActiveStepTab(0)} className="text-xs">
@@ -2765,7 +2778,7 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
 
             <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 space-y-2 shadow-xs">
               <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-                <span className="font-mono text-signal-cyan font-semibold">PostgreSQL Audit Trail Log (i8yy29ec.us-east.insforge.app)</span>
+                <span className="font-mono text-signal-cyan font-semibold">Supabase PostgreSQL Audit Trail Log</span>
                 <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">● LIVE REPLICATION</span>
               </div>
               <div

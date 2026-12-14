@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ShieldCheck, Award, CheckCircle2, Lock } from "lucide-react";
 import { useAuthStore } from "@/store/auth";
-import { insforge } from "@/lib/insforge";
+import { supabase } from "@/lib/supabase";
 import { formatDate } from "@/lib/utils";
 
 export interface RealtimeDigitalSignatureProps {
@@ -40,7 +40,7 @@ export function RealtimeDigitalSignature({
     let isMounted = true;
     async function loadRealProfiles() {
       try {
-        const { data, error } = await insforge.database
+        const { data, error } = await supabase
           .from("profiles")
           .select("id, display_name, badge_id, station")
           .order("display_name", { ascending: true });

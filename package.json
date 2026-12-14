@@ -16,10 +16,9 @@
     "engine:test": "python ai/evaluation/run_100_case_validation.py",
     "dataset:status": "python ml/datasets/ingest_midv.py --status"
   },
-
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
-    "@insforge/sdk": "^1.5.2",
+    "@supabase/supabase-js": "2.120.0",
     "@tanstack/react-query": "^5.62.8",
     "@types/node": "^26.4.1",
     "@types/react": "^18.3.18",
@@ -52,5 +51,3 @@
     "vitest": "^4.1.11"
   }
 }
-
-

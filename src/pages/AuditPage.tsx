@@ -25,7 +25,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Separator } from "@/components/ui/Separator";
-import { insforge } from "@/lib/insforge";
+import { subscribeToRealtimeTable } from "@/lib/supabase";
 import { cn, formatDate, formatTimeAgo } from "@/lib/utils";
 import { listAuditLogs, type AuditLogRow } from "@/lib/db";
 
@@ -196,19 +196,14 @@ export function AuditPage() {
     window.addEventListener("trustgate:case_saved", handleUpdate);
     window.addEventListener("storage", handleUpdate);
 
-    async function setupRealtime() {
-      try {
-        if ((insforge as any).realtime?.connect) {
-          await (insforge as any).realtime.connect();
-          await (insforge as any).realtime.subscribe("audit_logs");
-          (insforge as any).realtime.on("audit_log_created", handleUpdate);
-          (insforge as any).realtime.on("audit_logs_changed", handleUpdate);
-        }
-      } catch (e) {
-        console.info("[TrustGate Audit] Realtime WebSocket operating with active live polling:", e);
-      }
-    }
-    setupRealtime();
+    const unsubscribeRealtime = subscribeToRealtimeTable(
+      "audit-logs-page-sync",
+      "audit_logs",
+      () => {
+        handleUpdate();
+      },
+      "INSERT"
+    );
 
     let bc: BroadcastChannel | null = null;
     try {
@@ -222,6 +217,7 @@ export function AuditPage() {
       window.removeEventListener("tg:db_updated", handleUpdate);
       window.removeEventListener("trustgate:case_saved", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
+      unsubscribeRealtime();
       if (bc) {
         try { bc.close(); } catch {}
       }

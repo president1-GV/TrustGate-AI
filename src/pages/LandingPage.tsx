@@ -709,10 +709,10 @@ export function LandingPage() {
             badge="LOCAL INFERENCE"
           />
           <StatMetricCard
-            value="32"
+            value="27"
             label="Database Tables"
-            subtext="PostgreSQL with RLS & Audit Ledger"
-            badge="143 ACTIVE CASES"
+            subtext="Supabase PostgreSQL with RLS & Audit Ledger"
+            badge="RLS ENFORCED"
           />
           <StatMetricCard
             value="4"
@@ -874,7 +874,7 @@ export function LandingPage() {
             iconClass="bg-slate-500/15 text-slate-700 dark:text-slate-300"
             tag="Database"
             title="Production Backend"
-            description="InsForge Postgres with 32-table schema, row-level security, RBAC, immutable audit logs, and configurable data retention policies."
+            description="Supabase Postgres with 27-table schema, row-level security, RBAC, immutable audit logs, and configurable data retention policies."
           />
           <FeatureCard
             icon={Lock}
@@ -1098,14 +1098,14 @@ export function LandingPage() {
               tier: "TIER 02 · DATA PLATFORM",
               icon: Server,
               iconClass: "bg-signal-cyan/15 text-signal-cyan",
-              title: "Backend (InsForge)",
+              title: "Backend (Supabase)",
               subtitle: "Hardened Data Platform",
               items: [
-                "Postgres + 32-table schema",
+                "Postgres + 27-table schema",
                 "Row-Level Security (RLS)",
                 "RBAC: Officer / Supervisor / Admin / Analyst",
                 "Immutable audit_logs ledger",
-                "InsForge Auth + JWT tokens",
+                "Supabase Auth + JWT tokens",
               ],
             },
             {

@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { insforge } from "@/lib/insforge";
+import { subscribeToRealtimeTable } from "@/lib/supabase";
 import {
   AreaChart,
   Area,
@@ -271,23 +271,11 @@ export function DashboardPage() {
     };
     window.addEventListener("storage", onStorage);
 
-    async function setupRealtime() {
-      try {
-        if ((insforge as any).realtime?.connect) {
-          await (insforge as any).realtime.connect();
-          await (insforge as any).realtime.subscribe("cases");
-          (insforge as any).realtime.on("case_created", onUpdate);
-          (insforge as any).realtime.on("case_updated", onUpdate);
-          (insforge as any).realtime.on("cases_changed", onUpdate);
-        }
-      } catch (e) {
-        console.info(
-          "[TrustGate] Realtime WebSocket operating with active live polling:",
-          e
-        );
-      }
-    }
-    setupRealtime();
+    const unsubscribeRealtime = subscribeToRealtimeTable(
+      "dashboard-cases-sync",
+      "cases",
+      () => onUpdate()
+    );
     return () => {
       active = false;
       window.removeEventListener("trustgate:case_saved", onUpdate);
@@ -295,19 +283,24 @@ export function DashboardPage() {
       window.removeEventListener("tg:new_alert", onUpdate);
       window.removeEventListener("tg:db_updated", onUpdate);
       window.removeEventListener("storage", onStorage);
+      unsubscribeRealtime();
       if (bc) bc.close();
     };
   }, [queryClient, refetch]);
 
-  /* Real-time live data computed directly from InsForge PostgreSQL */
+  /* Real-time live data computed directly from Supabase PostgreSQL */
   const riskDistribution = data?.riskDistribution ?? [];
   const screeningVolume = data?.dailyScreeningVolume ?? [];
   const alertTrends = data?.dailyAlertTrends ?? [];
   const documentTypes = data?.documentTypes ?? [];
   const statusFlow = data?.statusFlow ?? [];
 
+  const isOfflineOrAirGap =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+
   const liveRecentCases = React.useMemo(() => {
-    const userScanned = getUserScannedSpecimens();
+    const userScanned = isOfflineOrAirGap ? getUserScannedSpecimens() : [];
     const dbCases = data?.recentCases ?? [];
     const list: CaseRow[] = [];
     const existingCodes = new Set<string>();
@@ -377,12 +370,12 @@ export function DashboardPage() {
     return list.slice(0, 10);
   }, [data?.recentCases, syncTick]);
 
-  const userScannedList = getUserScannedSpecimens();
+  const userScannedList = isOfflineOrAirGap ? getUserScannedSpecimens() : [];
   const dbCodes = new Set((data?.recentCases ?? []).map((c) => c.case_code));
-  const newScansCount = userScannedList.filter(
-    (u) => !dbCodes.has(u.case_code)
-  ).length;
-  const baseTotal = data?.totalCases ?? 143;
+  const newScansCount = isOfflineOrAirGap
+    ? userScannedList.filter((u) => !dbCodes.has(u.case_code)).length
+    : 0;
+  const baseTotal = data?.totalCases ?? 0;
   const displayTotalCases = Math.max(baseTotal, baseTotal + newScansCount);
 
   // Compute live percentages for high, medium, low, flagged
@@ -403,7 +396,7 @@ export function DashboardPage() {
       accent: "sky",
       label: "Total Cases",
       value: displayTotalCases.toLocaleString(),
-      subValue: "Live InsForge DB",
+      subValue: "Live Supabase DB",
       badge: {
         text: "PERSISTED",
         variant: "sky",
@@ -552,7 +545,7 @@ export function DashboardPage() {
           </div>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 flex items-center gap-2 flex-wrap">
             <span>
-              Real-time operational overview connected to live InsForge PostgreSQL database ({displayTotalCases} active records).
+              Real-time operational overview connected to live Supabase PostgreSQL database ({displayTotalCases} active records).
             </span>
             {dataUpdatedAt > 0 && (
               <span className="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-500/20 shadow-2xs">
@@ -637,7 +630,7 @@ export function DashboardPage() {
           </div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
             <span className="h-1.5 w-1.5 rounded-full bg-signal-blue animate-pulse" />
-            <span>REAL-TIME INSFORGE TELEMETRY</span>
+            <span>REAL-TIME SUPABASE TELEMETRY</span>
           </div>
         </div>
 

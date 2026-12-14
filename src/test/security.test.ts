@@ -36,7 +36,7 @@ import {
   ALLOWED_UPLOAD_MIME_TYPES,
   MAX_UPLOAD_BYTES,
 } from "@/lib/security";
-import { roleAtLeast, hasPermission, genCaseCode, type AppRole, type Permission } from "@/lib/insforge";
+import { roleAtLeast, hasPermission, genCaseCode, type AppRole, type Permission } from "@/lib/supabase";
 
 describe("TRUSTGATE AI SECURITY TEST SUITE (AUTH-001 – AUTH-030)", () => {
   beforeEach(() => {

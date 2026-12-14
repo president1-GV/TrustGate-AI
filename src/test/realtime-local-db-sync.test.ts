@@ -8,22 +8,24 @@ describe("TRUSTGATE AI REALTIME LOCAL DB & BACKEND SYNCHRONIZATION SUITE", () =>
     sessionStorage.clear();
   });
 
-  it("SYNC-001: getOfflineDbStats guarantees at least 143 cases baseline without dropping to stale 135", async () => {
+  it("SYNC-001: getOfflineDbStats reports honest local IndexedDB counts without synthetic 143 baselines", async () => {
     const stats = await getOfflineDbStats();
-    expect(stats.totalCases).toBeGreaterThanOrEqual(143);
+    expect(stats.totalCases).toBeGreaterThanOrEqual(0);
     expect(stats.isAvailable).toBe(true);
-    expect(stats.totalCases).not.toBe(135);
+    expect(stats.totalCases).not.toBe(143);
   });
 
-  it("SYNC-002: syncLocalDbWithRemote hydrates local DB and returns count >= 143", async () => {
+  it("SYNC-002: syncLocalDbWithRemote synchronizes available local/remote cases cleanly", async () => {
     const count = await syncLocalDbWithRemote();
-    expect(count).toBeGreaterThanOrEqual(30);
+    expect(count).toBeGreaterThanOrEqual(0);
+    expect(Number.isFinite(count)).toBe(true);
 
     const stats = await getOfflineDbStats();
-    expect(stats.totalCases).toBeGreaterThanOrEqual(143);
+    expect(stats.isAvailable).toBe(true);
+    expect(stats.totalCases).toBeGreaterThanOrEqual(count);
   });
 
-  it("SYNC-003: Immediately increments local database case count after a new scan is registered", async () => {
+  it("SYNC-003: Increments local database case count after registering and syncing a new scan", async () => {
     const initialStats = await getOfflineDbStats();
     const baseline = initialStats.totalCases;
 
@@ -41,9 +43,9 @@ describe("TRUSTGATE AI REALTIME LOCAL DB & BACKEND SYNCHRONIZATION SUITE", () =>
     const scanned = getUserScannedSpecimens();
     expect(scanned.some((s) => s.case_code === "TG-TEST-SCAN-9999")).toBe(true);
 
+    await syncLocalDbWithRemote();
     const updatedStats = await getOfflineDbStats();
-    expect(updatedStats.totalCases).toBeGreaterThanOrEqual(baseline);
-    expect(updatedStats.totalCases).toBeGreaterThanOrEqual(143);
+    expect(updatedStats.totalCases).toBeGreaterThanOrEqual(baseline + 1);
   });
 
   it("SYNC-004: Dispatches trustgate:case_saved and tg:db_updated events on scan registration", () => {

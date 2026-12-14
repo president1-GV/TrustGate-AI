@@ -2,12 +2,12 @@
  * TrustGate AI — Authoritative Specimen Image Resolver
  *
  * Resolves live scanned credentials (Passports, Aadhaar cards, Visas, Live Face Scans, Certificates)
- * from both the local bundled /specimens/ directory and InsForge storage.
+ * from the local bundled /specimens/ demo library when explicitly requested.
  *
  * Zero fake simulation — strictly utilizes the real uploaded scans from the backend.
  */
 
-// Full map of all 23 actual downloaded specimens from InsForge backend
+// Local bundled /specimens/ demo manifest
 export const SPECIMEN_MANIFEST: Record<string, string> = {
   // Keyed by capture filename
   "capture-1789982416895-a8e6be39-3286-4635-8109-d46feb9ce0b1.jpg": "/specimens/capture-1789982416895-a8e6be39-3286-4635-8109-d46feb9ce0b1.jpg",
@@ -169,7 +169,7 @@ export function resolveSpecimenUrl(
     return rawUrlOrKey;
   }
 
-  // 5. Extract filename if embedded in an InsForge URL or storage path
+  // 5. Extract filename if embedded in an external/legacy URL or storage path
   if (rawUrlOrKey) {
     const match = rawUrlOrKey.match(/(capture-[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp))/i);
     if (match && SPECIMEN_MANIFEST[match[1]]) {

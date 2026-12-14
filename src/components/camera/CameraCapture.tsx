@@ -8,7 +8,7 @@
  * - Stability-based auto-capture with short countdown and manual fallback
  * - Guaranteed UNMIRRORED capture frame for accurate OCR, MRZ, and fraud detection
  * - Post-capture validation with [ Use This Image ] and [ Retake ]
- * - Private InsForge storage upload (screening-documents) and document record creation
+ * - Private Supabase storage upload (screening-documents) and document record creation
  * - Seamless handoff to the existing TrustGate AI screening pipeline
  */
 
@@ -33,7 +33,7 @@ import { CameraOverlay } from "./CameraOverlay";
 import { CameraQualityIndicator } from "./CameraQualityIndicator";
 import { CaptureStatus } from "./CaptureStatus";
 import { CameraPermissionState } from "./CameraPermissionState";
-import { uploadScreeningDocument } from "@/lib/insforge";
+import { uploadScreeningDocument } from "@/lib/supabase";
 import { validateUploadedFile, sanitizeErrorMessage } from "@/lib/security";
 import { runPipeline } from "@/ai/pipeline/orchestrator";
 import type { FullPipelineResult } from "@/ai/types";
@@ -200,7 +200,7 @@ export function CameraCapture({
     startStream();
   }, [capturedData, resetStability, startStream]);
 
-  // 5. Handle Accept & Upload Action (Private InsForge Storage)
+  // 5. Handle Accept & Upload Action (Private Supabase Storage)
   const handleAcceptAndUpload = React.useCallback(async () => {
     if (!capturedData) return;
     setProcessingError(null);
@@ -216,7 +216,7 @@ export function CameraCapture({
 
       setCaptureState("UPLOADING");
 
-      // Upload to Private InsForge Storage Bucket ('screening-documents')
+      // Upload to Private Supabase Storage Bucket ('screening-documents')
       let storageResult: StorageUploadResult | undefined;
       try {
         const uploaded = await uploadScreeningDocument(file);

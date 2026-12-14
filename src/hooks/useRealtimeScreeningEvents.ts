@@ -1,17 +1,16 @@
 /**
  * TRUSTGATE AI — useRealtimeScreeningEvents Hook
- * Real-time WebSocket Pub/Sub connection to InsForge PostgreSQL audit events.
- * 
+ * Real-time WebSocket connection to Supabase PostgreSQL audit_logs events.
+ *
  * Guarantees:
  * - Real events only (zero setTimeout, setInterval, or fake event generators)
  * - Strict event deduplication via Set<eventId>
  * - Scoped by caseId, documentId, and processingRunId
- * - Automatic subscription cleanup on unmount or run switch
- * - Discards old document events
+ * - Automatic Supabase Realtime channel cleanup on unmount or run switch
  */
 
 import * as React from "react";
-import { insforge } from "@/lib/insforge";
+import { supabase } from "@/lib/supabase";
 
 export interface RealtimeAuditEvent {
   id: string;
@@ -48,7 +47,6 @@ export function useRealtimeScreeningEvents({
   const [isConnected, setIsConnected] = React.useState<boolean>(false);
   const seenEventIdsRef = React.useRef<Set<string>>(new Set(initialLogs.map((l) => l.id)));
 
-  // Reset when document / run changes
   React.useEffect(() => {
     seenEventIdsRef.current.clear();
     setEvents(initialLogs);
@@ -56,12 +54,9 @@ export function useRealtimeScreeningEvents({
 
   const addEvent = React.useCallback(
     (event: RealtimeAuditEvent) => {
-      // 1. Deduplication guard
       if (seenEventIdsRef.current.has(event.id)) {
         return;
       }
-
-      // 2. Document & Run matching guard: discard if not belonging to current document/run
       if (processingRunId && event.processingRunId && event.processingRunId !== processingRunId) {
         return;
       }
@@ -76,65 +71,69 @@ export function useRealtimeScreeningEvents({
   );
 
   React.useEffect(() => {
-    if (!enabled) return;
-
-    let isMounted = true;
-    const channelName = caseId ? `screening:${caseId}` : "screening:global";
-
-    const handleEvent = (payload: any) => {
-      if (!isMounted) return;
-      const evtId = payload?.id || payload?.meta?.messageId || `EVT-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
-      const timestamp = payload?.created_at
-        ? new Date(payload.created_at).toLocaleTimeString()
-        : new Date().toLocaleTimeString();
-
-      const newEvt: RealtimeAuditEvent = {
-        id: evtId,
-        time: timestamp,
-        msg: payload?.message || payload?.msg || payload?.action || "Audit event received",
-        action: payload?.action || payload?.event_type,
-        eventType: payload?.event_type || payload?.eventType || "AUDIT",
-        caseId: payload?.case_id || payload?.caseId,
-        documentId: payload?.document_id || payload?.documentId,
-        processingRunId: payload?.processing_run_id || payload?.processingRunId,
-        documentHash: payload?.document_hash || payload?.documentHash,
-        actor: payload?.actor_id || "System",
-        source: payload?.source || "InsForge-Realtime",
-      };
-
-      addEvent(newEvt);
-    };
-
-    async function initRealtime() {
-      try {
-        if ((insforge as any).realtime?.connect) {
-          await (insforge as any).realtime.connect();
-          if (isMounted) setIsConnected(true);
-
-          const res = await (insforge as any).realtime.subscribe(channelName);
-          if (res?.ok) {
-            (insforge as any).realtime.on("audit_event", handleEvent);
-            (insforge as any).realtime.on("status_changed", handleEvent);
-          }
-        }
-      } catch (err) {
-        // Fallback: connected locally
-        if (isMounted) setIsConnected(false);
-      }
+    if (!enabled) {
+      setIsConnected(false);
+      return;
     }
 
-    initRealtime();
+    let isMounted = true;
+    const channelName = caseId ? `screening-audit-${caseId}` : "screening-audit-global";
+
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        "postgres_changes",
+        caseId
+          ? {
+              event: "INSERT",
+              schema: "public",
+              table: "audit_logs",
+              filter: `case_id=eq.${caseId}`,
+            }
+          : {
+              event: "INSERT",
+              schema: "public",
+              table: "audit_logs",
+            },
+        (payload) => {
+          if (!isMounted) return;
+          const row = (payload?.new ?? {}) as Record<string, any>;
+          const meta = (row.metadata ?? {}) as Record<string, any>;
+          const evtId =
+            row.id ||
+            `EVT-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
+          const timestamp = row.created_at
+            ? new Date(row.created_at).toLocaleTimeString()
+            : new Date().toLocaleTimeString();
+
+          addEvent({
+            id: evtId,
+            time: timestamp,
+            msg: meta.message || row.action || "Audit event received",
+            action: row.action || row.event_type,
+            eventType: row.event_type || "AUDIT",
+            caseId: row.case_id ?? meta.caseId,
+            documentId: meta.documentId,
+            processingRunId: meta.processingRunId,
+            documentHash: meta.documentHash,
+            actor: row.actor_id || "System",
+            source: "Supabase-Realtime",
+          });
+        }
+      )
+      .subscribe((status) => {
+        if (isMounted) {
+          setIsConnected(status === "SUBSCRIBED");
+        }
+      });
 
     return () => {
       isMounted = false;
+      setIsConnected(false);
       try {
-        if ((insforge as any).realtime?.unsubscribe) {
-          (insforge as any).realtime.off("audit_event", handleEvent);
-          (insforge as any).realtime.off("status_changed", handleEvent);
-          (insforge as any).realtime.unsubscribe(channelName).catch(() => {});
-        }
+        supabase.removeChannel(channel);
       } catch {
-        // ignore cleanup error
+        // ignore channel teardown error
       }
     };
   }, [caseId, enabled, addEvent]);

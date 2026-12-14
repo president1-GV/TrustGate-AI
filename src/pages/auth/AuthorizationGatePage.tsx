@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { checkRequestStatus, subscribeToAccessRequests, type MemberAccessRequest } from "@/lib/authRequests";
 import { useAuthStore } from "@/store/auth";
-import { insforge } from "@/lib/insforge";
+import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/Alert";
@@ -51,7 +51,7 @@ export function AuthorizationGatePage() {
       const currentUser = user;
       async function resolveProcessId() {
         try {
-          const { data } = await insforge.database
+          const { data } = await supabase
             .from("member_access_requests")
             .select("*")
             .or(`user_id.eq.${currentUser.id},email.eq.${currentUser.email.toLowerCase()}`)
