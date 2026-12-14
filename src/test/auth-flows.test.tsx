@@ -8,6 +8,7 @@ import { LoginPage } from "@/pages/auth/LoginPage";
 import { RegisterPage } from "@/pages/auth/RegisterPage";
 import { ResetPasswordPage } from "@/pages/auth/ResetPasswordPage";
 import { SettingsPage } from "@/pages/SettingsPage";
+import { SystemConnectivityBar } from "@/components/layout/SystemConnectivityBar";
 import { subscribeToAccessRequests } from "@/lib/authRequests";
 
 function makeSyntheticJwt(payload: Record<string, unknown>): string {
@@ -268,7 +269,7 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
         expect(useAuthStore.getState().loading).toBe(false);
       });
 
-      const airGapBtn = screen.getByRole("button", { name: /Enter Air-Gap/i });
+      const airGapBtn = screen.getByRole("button", { name: /Air-Gapped Standalone Mode/i });
       expect(airGapBtn).not.toBeDisabled();
 
       const officerBtn = screen.getByRole("button", { name: /Officer/i });
@@ -345,8 +346,9 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       expect(signInSpy).not.toHaveBeenCalled();
     });
 
-    it("activates Air-Gapped Standalone Mode directly when clicking Enter Air-Gap button", async () => {
+    it("activates Air-Gapped Standalone Mode when clicking anywhere on the Air-Gapped Standalone Mode card and locks connectivity bar locally", async () => {
       const signInSpy = vi.spyOn(supabase.auth, "signInWithPassword");
+      const fromSpy = vi.spyOn(supabase, "from");
 
       render(
         <ThemeProvider>
@@ -362,9 +364,9 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
         expect(useAuthStore.getState().loading).toBe(false);
       });
 
-      const airGapBtn = screen.getByRole("button", { name: /Enter Air-Gap/i });
+      const airGapLabel = screen.getByText(/Air-Gapped Standalone Mode/i);
       await act(async () => {
-        fireEvent.click(airGapBtn);
+        fireEvent.click(airGapLabel);
       });
 
       await waitFor(() => {
@@ -373,6 +375,13 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       expect(localStorage.getItem("tg_simulate_airgap")).toBe("true");
       expect(useAuthStore.getState().user?.name).toContain("Air-Gap Offline");
       expect(signInSpy).not.toHaveBeenCalled();
+
+      // Verify connectivity bar displays Air-Gap mode and keeps local isolation locked
+      render(<SystemConnectivityBar />);
+      expect(screen.getByText(/AIR-GAPPED OFFLINE READY/i)).toBeInTheDocument();
+      const lockBtn = screen.getByRole("button", { name: /Air-Gap: ON \(Local\)/i });
+      expect(lockBtn).toBeDisabled();
+      expect(fromSpy).not.toHaveBeenCalled();
     });
   });
 

@@ -120,6 +120,20 @@ export function LoginPage() {
     }
   };
 
+  const handleAirGapEnter = () => {
+    setQuickLoggingIn("airgap");
+    setErrorMsg(null);
+    try {
+      activateLocalSandbox();
+      loginOffline("officer");
+      navigate("/dashboard", { replace: true });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to enter air-gapped standalone mode.");
+    } finally {
+      setQuickLoggingIn(null);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col justify-between bg-gradient-to-b from-slate-50 via-white to-slate-100/90 dark:from-slate-950 dark:via-ink dark:to-slate-950 text-slate-900 dark:text-slate-100 transition-colors relative overflow-hidden">
       {/* Soft Ambient Illumination (Eliminates harsh graph-paper grid lines) */}
@@ -348,33 +362,29 @@ export function LoginPage() {
               ))}
             </div>
 
-            {/* Air-Gapped Offline Standalone Station Entry */}
-            <div className="mt-3 p-2.5 rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 flex items-center justify-between gap-2.5">
+            {/* Air-Gapped Offline Standalone Station Entry — entire card is clickable */}
+            <button
+              type="button"
+              onClick={handleAirGapEnter}
+              disabled={quickLoggingIn !== null}
+              title="Launch 100% browser-local air-gapped standalone station"
+              className="mt-3 w-full p-2.5 rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50/70 hover:bg-amber-100/80 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 flex items-center justify-between gap-2.5 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 shadow-2xs"
+            >
               <div className="flex items-center gap-2 min-w-0">
                 <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-                <div className="text-left">
+                <div className="text-left min-w-0">
                   <div className="text-xs font-bold text-amber-900 dark:text-amber-300">Air-Gapped Standalone Mode</div>
-                  <div className="text-[10px] text-amber-800/80 dark:text-amber-200/70 font-medium">100% Offline Biometrics &amp; Real-Time DB</div>
+                  <div className="text-[10px] text-amber-800/80 dark:text-amber-200/70 font-medium truncate">100% Offline Biometrics &amp; Real-Time DB</div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  try {
-                    setErrorMsg(null);
-                    activateLocalSandbox();
-                    loginOffline("officer");
-                    navigate("/dashboard", { replace: true });
-                  } catch (err) {
-                    setErrorMsg(err instanceof Error ? err.message : "Unable to enter air-gapped standalone mode.");
-                  }
-                }}
-                title="Launch 100% browser-local air-gapped standalone station"
-                className="px-2.5 py-1 text-xs font-mono font-semibold rounded-lg bg-amber-200/60 hover:bg-amber-200 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 text-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
-              >
-                Enter Air-Gap →
-              </button>
-            </div>
+              <span className="px-2.5 py-1 text-xs font-mono font-semibold rounded-lg bg-amber-200/60 group-hover:bg-amber-200 dark:bg-amber-500/25 dark:group-hover:bg-amber-500/40 text-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition-colors whitespace-nowrap shadow-2xs flex items-center gap-1.5 flex-shrink-0">
+                {quickLoggingIn === "airgap" ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  "Enter Air-Gap →"
+                )}
+              </span>
+            </button>
             <p className="mt-2 text-[10px] text-slate-500 dark:text-slate-400 text-center">
               Demo &amp; Air-Gap sessions run strictly in local browser storage with zero live server privileges.
             </p>

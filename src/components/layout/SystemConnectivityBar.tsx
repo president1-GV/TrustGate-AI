@@ -16,14 +16,25 @@ import {
 } from "@/lib/db";
 import { checkMidvHealth } from "@/lib/midvService";
 import { subscribeToRealtimeTable } from "@/lib/supabase";
+import { useAuthStore } from "@/store/auth";
 import { cn } from "@/lib/utils";
 
 export function SystemConnectivityBar() {
+  const user = useAuthStore((s) => s.user);
+  const isLocalSessionOnly = Boolean(
+    user?.name?.includes("Demo Sandbox") ||
+      user?.name?.includes("Air-Gap") ||
+      user?.email?.endsWith("@trustgate.local")
+  );
   const [isOnline, setIsOnline] = React.useState(
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
   const [simulatedAirGap, setSimulatedAirGap] = React.useState(() => {
-    return localStorage.getItem("tg_simulate_airgap") === "true";
+    try {
+      return localStorage.getItem("tg_simulate_airgap") === "true";
+    } catch {
+      return false;
+    }
   });
   const [dbStats, setDbStats] = React.useState({
     totalCases: 0,
@@ -41,18 +52,19 @@ export function SystemConnectivityBar() {
     version: "FaceForensics++ c23 & MIDV-2020",
   });
 
-  const effectiveOnline = isOnline && !simulatedAirGap;
+  const effectiveAirGap = simulatedAirGap || isLocalSessionOnly;
+  const effectiveOnline = isOnline && !effectiveAirGap;
 
   const refreshDbStats = React.useCallback(async () => {
     try {
-      // 1. Proactively reconcile local IndexedDB with remote PostgreSQL
-      if (typeof navigator !== "undefined" && navigator.onLine && !simulatedAirGap) {
+      // 1. Proactively reconcile local IndexedDB with remote PostgreSQL only when genuinely online & authenticated
+      if (typeof navigator !== "undefined" && navigator.onLine && !effectiveAirGap) {
         syncLocalDbWithRemote().catch(() => {});
       }
 
       const stats = await getOfflineDbStats();
 
-      if (typeof navigator !== "undefined" && navigator.onLine && !simulatedAirGap) {
+      if (typeof navigator !== "undefined" && navigator.onLine && !effectiveAirGap) {
         try {
           const dashboardSummary = await listCasesForDashboard();
           if (
@@ -75,7 +87,7 @@ export function SystemConnectivityBar() {
     } catch {
       /* noop */
     }
-  }, [simulatedAirGap]);
+  }, [effectiveAirGap]);
 
   const checkEngine = React.useCallback(async () => {
     try {
@@ -104,13 +116,21 @@ export function SystemConnectivityBar() {
 
     const handleOnline = () => {
       setIsOnline(true);
-      flushSyncQueue().then(() => refreshDbStats()).catch(() => {});
+      if (!effectiveAirGap) {
+        flushSyncQueue().then(() => refreshDbStats()).catch(() => {});
+      }
     };
     const handleOffline = () => setIsOnline(false);
     const handleDbChange = () => refreshDbStats();
+    const handleAirGapChange = () => {
+      try {
+        setSimulatedAirGap(localStorage.getItem("tg_simulate_airgap") === "true");
+      } catch {}
+    };
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    window.addEventListener("tg:airgap_changed", handleAirGapChange);
     window.addEventListener("tg:db_updated", handleDbChange);
     window.addEventListener("trustgate:case_saved", handleDbChange);
     window.addEventListener("cases_changed", handleDbChange);
@@ -124,6 +144,9 @@ export function SystemConnectivityBar() {
     } catch {}
 
     const onStorage = (e: StorageEvent) => {
+      if (e.key === "tg_simulate_airgap") {
+        handleAirGapChange();
+      }
       if (
         e.key === "tg:last_db_change" ||
         e.key === "tg_user_scanned_documents" ||
@@ -134,13 +157,15 @@ export function SystemConnectivityBar() {
     };
     window.addEventListener("storage", onStorage);
 
-    const unsubscribeRealtime = subscribeToRealtimeTable(
-      "connectivity-cases-sync",
-      "cases",
-      () => {
-        handleDbChange();
-      }
-    );
+    const unsubscribeRealtime = effectiveOnline
+      ? subscribeToRealtimeTable(
+          "connectivity-cases-sync",
+          "cases",
+          () => {
+            handleDbChange();
+          }
+        )
+      : () => {};
 
     const poll = setInterval(() => {
       refreshDbStats();
@@ -149,6 +174,7 @@ export function SystemConnectivityBar() {
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("tg:airgap_changed", handleAirGapChange);
       window.removeEventListener("tg:db_updated", handleDbChange);
       window.removeEventListener("trustgate:case_saved", handleDbChange);
       window.removeEventListener("cases_changed", handleDbChange);
@@ -157,12 +183,18 @@ export function SystemConnectivityBar() {
       unsubscribeRealtime();
       clearInterval(poll);
     };
-  }, [refreshDbStats, checkEngine]);
+  }, [refreshDbStats, checkEngine, effectiveAirGap, effectiveOnline]);
 
   const toggleAirGap = () => {
+    if (isLocalSessionOnly) {
+      return;
+    }
     const next = !simulatedAirGap;
     setSimulatedAirGap(next);
-    localStorage.setItem("tg_simulate_airgap", String(next));
+    try {
+      localStorage.setItem("tg_simulate_airgap", String(next));
+      window.dispatchEvent(new Event("tg:airgap_changed"));
+    } catch {}
   };
 
   return (
@@ -229,29 +261,41 @@ export function SystemConnectivityBar() {
       <div className="flex items-center gap-2">
         <button
           type="button"
+          disabled={isLocalSessionOnly}
           onClick={toggleAirGap}
           title={
-            simulatedAirGap
+            isLocalSessionOnly
+              ? "Locked to local browser storage in Demo Sandbox / Air-Gapped Standalone Mode — click Exit to Live Sign In to authenticate with Supabase"
+              : effectiveAirGap
               ? "Switch back to online mode"
               : "Simulate an air-gapped network disconnection to test 100% offline autonomy"
           }
           className={cn(
-            "flex items-center gap-1.5 px-2.5 py-1 rounded-md font-mono text-[11px] font-bold border transition-all cursor-pointer shadow-xs",
-            simulatedAirGap
+            "flex items-center gap-1.5 px-2.5 py-1 rounded-md font-mono text-[11px] font-bold border transition-all shadow-xs",
+            isLocalSessionOnly ? "cursor-not-allowed opacity-90" : "cursor-pointer",
+            effectiveAirGap
               ? "bg-amber-600 text-white border-amber-600 hover:bg-amber-700 shadow-sm"
               : "bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700"
           )}
         >
           <Sliders className="h-3 w-3" />
-          <span>{simulatedAirGap ? "Air-Gap: ON" : "Air-Gap: OFF"}</span>
+          <span>
+            {isLocalSessionOnly
+              ? "Air-Gap: ON (Local)"
+              : effectiveAirGap
+              ? "Air-Gap: ON"
+              : "Air-Gap: OFF"}
+          </span>
         </button>
 
         <button
           type="button"
           onClick={async () => {
-            try {
-              await flushSyncQueue();
-            } catch {}
+            if (effectiveOnline) {
+              try {
+                await flushSyncQueue();
+              } catch {}
+            }
             refreshDbStats();
             checkEngine();
           }}

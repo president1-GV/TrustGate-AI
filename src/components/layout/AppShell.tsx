@@ -378,7 +378,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="no-print print:hidden">
           <SystemConnectivityBar />
           {(user?.name?.includes("Demo Sandbox") ||
-            user?.name?.includes("Air-Gap Offline") ||
+            user?.name?.includes("Air-Gap") ||
             (typeof window !== "undefined" &&
               localStorage.getItem("tg_simulate_airgap") === "true")) && (
             <div
@@ -388,7 +388,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="flex items-center gap-2 min-w-0">
                 <Shield className="h-4 w-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                 <span className="font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-200/70 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200">
-                  DEMO SANDBOX · LOCAL ONLY
+                  {user?.name?.includes("Demo Sandbox")
+                    ? "DEMO SANDBOX · LOCAL ONLY"
+                    : "AIR-GAPPED STANDALONE · LOCAL ONLY"}
                 </span>
                 <span className="text-amber-900 dark:text-amber-200/90 truncate">
                   Running inside isolated browser IndexedDB storage — zero live Supabase server privileges.

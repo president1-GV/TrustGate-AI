@@ -1889,7 +1889,9 @@ export async function sweepExpiredCasesOffline(params: {
  * Synchronize queued offline cases and status changes to Supabase.
  */
 export async function flushSyncQueue(): Promise<{ synced: number; failed: number }> {
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
+  const isAirGapSimulated =
+    typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true";
+  if ((typeof navigator !== "undefined" && !navigator.onLine) || isAirGapSimulated) {
     return { synced: 0, failed: 0 };
   }
 
@@ -1931,7 +1933,12 @@ export async function flushSyncQueue(): Promise<{ synced: number; failed: number
             countryCode: p.countryCode,
           });
         } else if (item.type === "CASE_STATUS_UPDATE" && item.case_id && item.patch) {
-          const { supabase } = await import("./supabase");
+          const { supabase, ensureAuthenticatedClient } = await import("./supabase");
+          const token = await ensureAuthenticatedClient();
+          if (!token) {
+            failed++;
+            continue;
+          }
           await supabase
             .from("cases")
             .update(item.patch)
