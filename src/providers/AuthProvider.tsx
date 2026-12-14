@@ -304,10 +304,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** Sign in via Supabase Auth email + password. */
   async function login(email: string, password: string): Promise<void> {
-    if (isOfflineOrAirGapMode()) {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
       loginOffline("officer", email);
       return;
     }
+
+    // Ensure explicit manual credential login uses live Supabase Auth rather than any prior demo/air-gap flag
+    try {
+      if (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true") {
+        localStorage.removeItem("tg_simulate_airgap");
+        window.dispatchEvent(new Event("tg:airgap_changed"));
+      }
+    } catch {}
 
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
@@ -337,7 +345,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  /** Air-gapped offline fallback — strictly gated to offline/air-gap operation. */
+  /** Air-gapped offline / local demo sandbox fallback — strictly gated to offline/air-gap/sandbox operation. */
   function loginOffline(role: AppRole = "officer", email?: string): void {
     if (!isOfflineOrAirGapMode()) {
       throw new Error(
@@ -345,18 +353,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
     }
 
-    const safeRole: AppRole = role === "admin" ? "officer" : role;
+    const safeRole: AppRole = role;
+    const isDemoPersona = Boolean(email && email.toLowerCase().endsWith("@trustgate.ai"));
     const defaultName =
-      safeRole === "supervisor"
+      safeRole === "admin"
+        ? "Admin"
+        : safeRole === "supervisor"
         ? "Supervisor"
         : safeRole === "analyst"
         ? "Analyst"
         : "Officer";
+    const modeLabel = isDemoPersona ? "Demo Sandbox" : "Air-Gap Offline";
 
     const offlineSession = {
       id: AUTHORITATIVE_SYSTEM_ACTOR_ID,
       email: email || `${safeRole}@trustgate.local`,
-      name: `${defaultName} (Air-Gap Offline)`,
+      name: `${defaultName} (${modeLabel})`,
       role: safeRole,
       badgeId: resolveUserBatchId({ role: safeRole, email }),
       batchId: resolveUserBatchId({ role: safeRole, email }),
@@ -455,6 +467,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     try {
       clearLegacyTokenStorage();
+      localStorage.removeItem("tg_simulate_airgap");
+      window.dispatchEvent(new Event("tg:airgap_changed"));
       await supabase.auth.signOut();
     } catch {}
     clearSession();

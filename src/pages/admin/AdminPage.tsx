@@ -30,19 +30,24 @@ import { getOfflineDbStats } from "@/lib/offlineDb";
 import { cn, formatTimeAgo } from "@/lib/utils";
 
 async function fetchAdminSummary() {
+  const isOffline =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+
+  const emptyRes = Promise.resolve({ data: [] as any[], error: null });
+
   const [usersRes, casesRes, auditRes, modelRes, requestsRes, dashboardSummary, offlineStats] = await Promise.all([
-    supabase.from("profiles").select("id").limit(1000),
-    supabase.from("cases").select("id,status,risk_level,created_at").order("created_at", { ascending: false }).limit(1000),
-    supabase.from("audit_logs").select("id,action,actor_id,created_at").order("created_at", { ascending: false }).limit(20),
-    supabase.from("model_versions").select("*"),
-    supabase.from("member_access_requests").select("id,status"),
+    isOffline ? emptyRes : supabase.from("profiles").select("id").limit(1000),
+    isOffline ? emptyRes : supabase.from("cases").select("id,status,risk_level,created_at").order("created_at", { ascending: false }).limit(1000),
+    isOffline ? emptyRes : supabase.from("audit_logs").select("id,action,actor_id,created_at").order("created_at", { ascending: false }).limit(20),
+    isOffline ? emptyRes : supabase.from("model_versions").select("*"),
+    isOffline ? emptyRes : supabase.from("member_access_requests").select("id,status"),
     listCasesForDashboard().catch(() => null),
     getOfflineDbStats().catch(() => null),
   ]);
 
   const totalUsers = (usersRes.data ?? []).length;
   const allCases = casesRes.data ?? [];
-  const isOffline = (typeof navigator !== "undefined" && !navigator.onLine) || (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
   const baseTotal = Math.max(
     allCases.length,
     dashboardSummary?.totalCases ?? 0,

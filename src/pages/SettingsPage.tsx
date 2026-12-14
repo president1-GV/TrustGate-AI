@@ -188,6 +188,13 @@ export function SettingsPage() {
   const canManageSession = user?.role === "admin" || user?.role === "supervisor";
 
   React.useEffect(() => {
+    const isOfflineOrSandbox =
+      (typeof navigator !== "undefined" && !navigator.onLine) ||
+      (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+    if (isOfflineOrSandbox) {
+      return;
+    }
+
     Promise.resolve(
       supabase
         .from("settings")

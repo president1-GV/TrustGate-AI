@@ -35,9 +35,16 @@ export function RealtimeDigitalSignature({
   const { user } = useAuthStore();
   const [dbOfficers, setDbOfficers] = React.useState<OfficerRecord[]>([]);
 
-  // Fetch verified profiles from the live PostgreSQL database
+  // Fetch verified profiles from the live PostgreSQL database (skip in local demo sandbox / air-gap mode)
   React.useEffect(() => {
     let isMounted = true;
+    const isOfflineOrSandbox =
+      (typeof navigator !== "undefined" && !navigator.onLine) ||
+      (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+    if (isOfflineOrSandbox) {
+      return;
+    }
+
     async function loadRealProfiles() {
       try {
         const { data, error } = await supabase

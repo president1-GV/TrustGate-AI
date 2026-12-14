@@ -155,19 +155,25 @@ export function SecurityPage() {
   const [activeTab, setActiveTab] = useState<"posture" | "events" | "policies">("posture");
 
 
-  // Fetch real audit logs from Supabase
+  // Fetch real audit logs from Supabase (or local IndexedDB in Demo Sandbox / Air-Gap mode)
   const { data: auditEvents, isLoading: loadingAudits, refetch } = useQuery({
     queryKey: ["security-audit-events"],
     queryFn: async () => {
-      try {
-        const { data, error } = await supabase
-          .from("audit_logs")
-          .select("id,action,event_type,actor_id,result,case_id,metadata,created_at")
-          .order("created_at", { ascending: false })
-          .limit(25);
-        if (!error && data && data.length > 0) return data;
-      } catch (err) {
-        console.warn("[TrustGate Security] Remote audit fetch fallback to local:", err);
+      const isOfflineOrSandbox =
+        (typeof navigator !== "undefined" && !navigator.onLine) ||
+        (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+
+      if (!isOfflineOrSandbox) {
+        try {
+          const { data, error } = await supabase
+            .from("audit_logs")
+            .select("id,action,event_type,actor_id,result,case_id,metadata,created_at")
+            .order("created_at", { ascending: false })
+            .limit(25);
+          if (!error && data && data.length > 0) return data;
+        } catch (err) {
+          console.warn("[TrustGate Security] Remote audit fetch fallback to local:", err);
+        }
       }
       try {
         const offlineLogs = await listAuditLogsOffline();

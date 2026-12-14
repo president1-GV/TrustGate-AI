@@ -55,6 +55,51 @@ export function mergeUsersWithRoles(
 }
 
 export async function fetchUsers(): Promise<UserProfile[]> {
+  const isOfflineOrSandbox =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+  if (isOfflineOrSandbox) {
+    const now = new Date().toISOString();
+    return [
+      {
+        id: "demo-officer-fo8921",
+        display_name: "Officer (Demo Sandbox)",
+        badge_id: "FO-8921",
+        station: "Indo-Nepal ICP Raxaul",
+        team: "Primary Desk",
+        created_at: now,
+        roles: [{ name: "officer" }],
+      },
+      {
+        id: "demo-supervisor-sup4402",
+        display_name: "Supervisor (Demo Sandbox)",
+        badge_id: "SUP-4402",
+        station: "Indo-Nepal ICP Raxaul",
+        team: "Secondary Review",
+        created_at: now,
+        roles: [{ name: "supervisor" }],
+      },
+      {
+        id: "demo-admin-adm001",
+        display_name: "Admin (Demo Sandbox)",
+        badge_id: "ADM-001",
+        station: "Central Command HQ",
+        team: "Security Operations",
+        created_at: now,
+        roles: [{ name: "admin" }],
+      },
+      {
+        id: "demo-analyst-for1109",
+        display_name: "Analyst (Demo Sandbox)",
+        badge_id: "FOR-1109",
+        station: "Forensic Intelligence Unit",
+        team: "Analytics",
+        created_at: now,
+        roles: [{ name: "analyst" }],
+      },
+    ];
+  }
+
   await ensureAuthenticatedClient().catch(() => null);
   const [profilesRes, rolesRes] = await Promise.all([
     supabase

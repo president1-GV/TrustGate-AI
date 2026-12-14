@@ -395,6 +395,13 @@ export function subscribeToRealtimeTable(
   onEvent: (payload: { eventType: string; new: Record<string, unknown>; old: Record<string, unknown> }) => void,
   event: "*" | "INSERT" | "UPDATE" | "DELETE" = "*"
 ): () => void {
+  const isOfflineOrSandbox =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+  if (isOfflineOrSandbox) {
+    return () => {};
+  }
+
   const channel: RealtimeChannel = supabase
     .channel(channelName)
     .on(

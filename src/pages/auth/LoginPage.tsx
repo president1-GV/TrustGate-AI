@@ -62,7 +62,6 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginForm>({
     resolver: zodResolver(loginSchema),
@@ -86,9 +85,14 @@ export function LoginPage() {
     }
   }
 
-  const isOfflineOrAirGap =
-    (typeof navigator !== "undefined" && !navigator.onLine) ||
-    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+  const activateLocalSandbox = () => {
+    try {
+      if (typeof window !== "undefined") {
+        localStorage.setItem("tg_simulate_airgap", "true");
+        window.dispatchEvent(new Event("tg:airgap_changed"));
+      }
+    } catch {}
+  };
 
   const handleQuickLogin = async (email: string) => {
     setQuickLoggingIn(email);
@@ -101,18 +105,19 @@ export function LoginPage() {
     };
     const targetRole = demoRoles[email.toLowerCase()] || "officer";
 
-    if (isOfflineOrAirGap) {
+    try {
+      activateLocalSandbox();
       loginOffline(targetRole, email);
       navigate("/dashboard", { replace: true });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Unable to launch local demo sandbox."
+      );
+    } finally {
       setQuickLoggingIn(null);
-      return;
     }
-
-    setValue("email", email, { shouldValidate: true });
-    setErrorMsg(
-      "Online authentication requires verified Supabase credentials. Enter your account password above to sign in."
-    );
-    setQuickLoggingIn(null);
   };
 
   return (
@@ -304,7 +309,7 @@ export function LoginPage() {
                 DEMO PERSONAS (INSTANT ACCESS)
               </span>
               <span className="text-[10px] text-sky-800 dark:text-signal-cyan font-mono bg-sky-50 dark:bg-signal-cyan/10 px-1.5 py-0.5 rounded border border-sky-200 dark:border-signal-cyan/20 font-semibold">
-                1-CLICK → DASHBOARD
+                1-CLICK → LOCAL SANDBOX
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -354,21 +359,25 @@ export function LoginPage() {
               </div>
               <button
                 type="button"
-                disabled={!isOfflineOrAirGap}
                 onClick={() => {
                   try {
+                    setErrorMsg(null);
+                    activateLocalSandbox();
                     loginOffline("officer");
                     navigate("/dashboard", { replace: true });
                   } catch (err) {
-                    setErrorMsg(err instanceof Error ? err.message : "Air-gap station requires offline mode.");
+                    setErrorMsg(err instanceof Error ? err.message : "Unable to enter air-gapped standalone mode.");
                   }
                 }}
-                title={isOfflineOrAirGap ? "Enter offline standalone station" : "Available only when offline or Air-Gap mode is enabled"}
-                className="px-2.5 py-1 text-xs font-mono font-semibold rounded-lg bg-amber-200/60 hover:bg-amber-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-amber-500/25 dark:hover:bg-amber-500/40 text-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+                title="Launch 100% browser-local air-gapped standalone station"
+                className="px-2.5 py-1 text-xs font-mono font-semibold rounded-lg bg-amber-200/60 hover:bg-amber-200 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 text-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
               >
-                {isOfflineOrAirGap ? "Enter Air-Gap →" : "Offline Only"}
+                Enter Air-Gap →
               </button>
             </div>
+            <p className="mt-2 text-[10px] text-slate-500 dark:text-slate-400 text-center">
+              Demo &amp; Air-Gap sessions run strictly in local browser storage with zero live server privileges.
+            </p>
           </div>
 
           <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 text-center">

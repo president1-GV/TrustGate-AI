@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
-import { AuthProvider, useAuthStore } from "@/providers/AuthProvider";
+import { AuthProvider, useAuth, useAuthStore } from "@/providers/AuthProvider";
 import { ThemeProvider } from "@/providers/ThemeProvider";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { RegisterPage } from "@/pages/auth/RegisterPage";
@@ -250,8 +250,8 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
     });
   });
 
-  describe("LoginPage credential enforcement & offline gating", () => {
-    it("requires online Supabase credentials on persona selection and disables Air-Gap bypass online", async () => {
+  describe("LoginPage credential enforcement & isolated demo sandbox", () => {
+    it("allows 1-click Demo Persona access strictly via isolated local sandbox without Supabase Auth bypass", async () => {
       const signInSpy = vi.spyOn(supabase.auth, "signInWithPassword");
 
       render(
@@ -268,8 +268,8 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
         expect(useAuthStore.getState().loading).toBe(false);
       });
 
-      const airGapBtn = screen.getByRole("button", { name: /Offline Only/i });
-      expect(airGapBtn).toBeDisabled();
+      const airGapBtn = screen.getByRole("button", { name: /Enter Air-Gap/i });
+      expect(airGapBtn).not.toBeDisabled();
 
       const officerBtn = screen.getByRole("button", { name: /Officer/i });
       await act(async () => {
@@ -277,14 +277,75 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       });
 
       await waitFor(() => {
-        expect(screen.getByText(/Online authentication requires verified Supabase credentials/i)).toBeInTheDocument();
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
       });
+      expect(localStorage.getItem("tg_simulate_airgap")).toBe("true");
+      expect(useAuthStore.getState().user?.role).toBe("officer");
+      expect(useAuthStore.getState().user?.name).toContain("Demo Sandbox");
+      expect(screen.queryByText(/Online authentication requires verified Supabase credentials/i)).not.toBeInTheDocument();
       expect(signInSpy).not.toHaveBeenCalled();
-      expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
 
-    it("permits loginOffline only when explicit offline/air-gap mode is active", async () => {
-      localStorage.setItem("tg_simulate_airgap", "true");
+    it("enforces loginOffline gating when called without offline/sandbox mode and supports Supervisor & Admin in sandbox", async () => {
+      let capturedAuth: ReturnType<typeof useAuth> | null = null;
+      function AuthHarness() {
+        capturedAuth = useAuth();
+        return null;
+      }
+
+      const signInSpy = vi.spyOn(supabase.auth, "signInWithPassword");
+
+      render(
+        <ThemeProvider>
+          <AuthProvider>
+            <AuthHarness />
+            <MemoryRouter initialEntries={["/login"]}>
+              <LoginPage />
+            </MemoryRouter>
+          </AuthProvider>
+        </ThemeProvider>
+      );
+
+      await waitFor(() => {
+        expect(useAuthStore.getState().loading).toBe(false);
+      });
+
+      // Calling loginOffline directly while online without sandbox/airgap flag must throw
+      expect(() => capturedAuth!.loginOffline("officer")).toThrow(
+        /Air-gapped offline session is unavailable while online/i
+      );
+
+      // Clicking Supervisor persona activates sandbox cleanly
+      const supervisorBtn = screen.getByRole("button", { name: /Supervisor/i });
+      await act(async () => {
+        fireEvent.click(supervisorBtn);
+      });
+      await waitFor(() => {
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      });
+      expect(useAuthStore.getState().user?.role).toBe("supervisor");
+
+      // Logout cleanly clears sandbox flag
+      await act(async () => {
+        await capturedAuth!.logout();
+      });
+      expect(localStorage.getItem("tg_simulate_airgap")).toBeNull();
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+
+      // Clicking Admin persona in Demo Sandbox enters admin preview locally without Supabase JWT
+      const adminBtn = screen.getByRole("button", { name: /Admin/i });
+      await act(async () => {
+        fireEvent.click(adminBtn);
+      });
+      await waitFor(() => {
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      });
+      expect(useAuthStore.getState().user?.role).toBe("admin");
+      expect(useAuthStore.getState().user?.name).toContain("Demo Sandbox");
+      expect(signInSpy).not.toHaveBeenCalled();
+    });
+
+    it("activates Air-Gapped Standalone Mode directly when clicking Enter Air-Gap button", async () => {
       const signInSpy = vi.spyOn(supabase.auth, "signInWithPassword");
 
       render(
@@ -301,16 +362,17 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
         expect(useAuthStore.getState().loading).toBe(false);
       });
 
-      const supervisorBtn = screen.getByRole("button", { name: /Supervisor/i });
+      const airGapBtn = screen.getByRole("button", { name: /Enter Air-Gap/i });
       await act(async () => {
-        fireEvent.click(supervisorBtn);
+        fireEvent.click(airGapBtn);
       });
 
       await waitFor(() => {
         expect(useAuthStore.getState().isAuthenticated).toBe(true);
       });
+      expect(localStorage.getItem("tg_simulate_airgap")).toBe("true");
+      expect(useAuthStore.getState().user?.name).toContain("Air-Gap Offline");
       expect(signInSpy).not.toHaveBeenCalled();
-      expect(useAuthStore.getState().user?.role).toBe("supervisor");
     });
   });
 

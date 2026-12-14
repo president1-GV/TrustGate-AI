@@ -377,6 +377,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Dynamic Air-Gapped / Online Operational Status Strip */}
         <div className="no-print print:hidden">
           <SystemConnectivityBar />
+          {(user?.name?.includes("Demo Sandbox") ||
+            user?.name?.includes("Air-Gap Offline") ||
+            (typeof window !== "undefined" &&
+              localStorage.getItem("tg_simulate_airgap") === "true")) && (
+            <div
+              role="status"
+              className="mx-6 mt-3 px-4 py-2 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Shield className="h-4 w-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
+                <span className="font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-200/70 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200">
+                  DEMO SANDBOX · LOCAL ONLY
+                </span>
+                <span className="text-amber-900 dark:text-amber-200/90 truncate">
+                  Running inside isolated browser IndexedDB storage — zero live Supabase server privileges.
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleLogout}
+                className="h-7 text-[11px] border-amber-400 dark:border-amber-500/40 text-amber-950 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/20"
+              >
+                <LogOut className="h-3 w-3" /> Exit to Live Sign In
+              </Button>
+            </div>
+          )}
         </div>
 
         <main className="flex-1 p-6 min-w-0 max-w-full overflow-x-hidden print:!p-0 print:!m-0 print:!max-w-none print:!w-full print:!overflow-visible">{children}</main>

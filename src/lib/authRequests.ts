@@ -167,6 +167,13 @@ export async function createMemberAccessRequest(params: {
 export async function fetchMemberAccessRequests(
   filterStatus?: "all" | "pending" | "approved" | "rejected"
 ): Promise<MemberAccessRequest[]> {
+  const isOfflineOrSandbox =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+  if (isOfflineOrSandbox) {
+    return getCachedRequests(filterStatus);
+  }
+
   try {
     let query = supabase
       .from("member_access_requests")
@@ -531,6 +538,13 @@ export async function denyMemberRequest(
  * Real-time subscription to member access request updates via Supabase Realtime.
  */
 export function subscribeToAccessRequests(callback: (payload: any) => void): () => void {
+  const isOfflineOrSandbox =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+  if (isOfflineOrSandbox) {
+    return () => {};
+  }
+
   try {
     return subscribeToRealtimeTable(
       `access-requests-${Date.now().toString(36)}`,

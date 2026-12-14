@@ -1091,8 +1091,10 @@ export function ScreeningPage() {
         let storageUrl =
           storageInfo?.url && !storageInfo.url.startsWith("blob:") ? storageInfo.url : undefined;
 
-        // Background cloud upload if online and not already uploaded
-        if (currentFileRef.current && navigator.onLine && (!storageUrl || !storageKey)) {
+        // Background cloud upload if online (not in local sandbox/air-gap) and not already uploaded
+        const isSandboxOrAirGap =
+          typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true";
+        if (currentFileRef.current && navigator.onLine && !isSandboxOrAirGap && (!storageUrl || !storageKey)) {
           try {
             const uploaded = await uploadScreeningDocument(currentFileRef.current, targetCaseCode);
             if (uploaded?.url) {
