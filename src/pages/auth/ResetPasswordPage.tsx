@@ -6,7 +6,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, EyeOff, Loader2, CheckCircle2, AlertTriangle, ArrowLeft, Lock, ShieldCheck, Sun, Moon } from "lucide-react";
 import { useTheme } from "@/providers/ThemeProvider";
 import { supabase } from "@/lib/supabase";
-import { passwordPolicySchema, PASSWORD_REQUIREMENTS_HINT } from "@/lib/passwordPolicy";
+import { passwordPolicySchema, PASSWORD_REQUIREMENTS_HINT, validatePasswordNotLeaked } from "@/lib/passwordPolicy";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -104,6 +104,11 @@ export function ResetPasswordPage() {
             );
           }
         }
+      }
+
+      const leakErr = await validatePasswordNotLeaked(values.password);
+      if (leakErr) {
+        throw new Error(leakErr);
       }
 
       const { error: resetError } = await supabase.auth.updateUser({

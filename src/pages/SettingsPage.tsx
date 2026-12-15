@@ -30,7 +30,7 @@ import { useAuth, useAuthStore } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 import { resolveUserBatchId } from "@/lib/personaBadges";
 import { supabase, SUPABASE_URL } from "@/lib/supabase";
-import { validatePasswordPolicy, PASSWORD_REQUIREMENTS_HINT } from "@/lib/passwordPolicy";
+import { validatePasswordPolicy, validatePasswordNotLeaked, PASSWORD_REQUIREMENTS_HINT } from "@/lib/passwordPolicy";
 import { sweepExpiredCasesOffline } from "@/lib/offlineDb";
 import { cn } from "@/lib/utils";
 
@@ -569,6 +569,13 @@ export function SettingsPage() {
     setPwdSaving(true);
     setPwdMsg(null);
     try {
+      if (!isOfflineOrSandbox) {
+        const leakErr = await validatePasswordNotLeaked(newPassword);
+        if (leakErr) {
+          setPwdMsg({ ok: false, text: leakErr });
+          return;
+        }
+      }
       await updatePassword(newPassword);
       setPwdMsg({ ok: true, text: "Password updated successfully." });
       setNewPassword("");

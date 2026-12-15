@@ -6,7 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, Loader2, ArrowLeft, Lock, ShieldCheck, Sun, Moon } from "lucide-react";
 import { useAuth, useAuthStore } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
-import { passwordPolicySchema, PASSWORD_REQUIREMENTS_HINT } from "@/lib/passwordPolicy";
+import { passwordPolicySchema, PASSWORD_REQUIREMENTS_HINT, validatePasswordNotLeaked } from "@/lib/passwordPolicy";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -48,6 +48,11 @@ export function RegisterPage() {
     setErrorMsg(null);
     try {
       // register() signs up + signs in → hydrates auth store
+      const leakErr = await validatePasswordNotLeaked(values.password);
+      if (leakErr) {
+        setErrorMsg(leakErr);
+        return;
+      }
       await signup(values.email, values.password, values.name, values.badge_id || undefined);
       const currentUser = useAuthStore.getState().user;
       if (currentUser?.role === "admin" && currentUser?.status === "approved") {

@@ -1,8 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   PASSWORD_MIN_LENGTH,
   PASSWORD_REQUIREMENTS_HINT,
+  LEAKED_PASSWORD_ERROR,
   validatePasswordPolicy,
+  validatePasswordNotLeaked,
   passwordPolicySchema,
 } from "@/lib/passwordPolicy";
 
@@ -74,5 +76,94 @@ describe("Password Policy Enforcement (src/lib/passwordPolicy.ts)", () => {
     const validInput = ["Trust", "Gate", "9021", "$@"].join("");
     const validRes = passwordPolicySchema.safeParse(validInput);
     expect(validRes.success).toBe(true);
+  });
+
+  describe("validatePasswordNotLeaked (HIBP k-Anonymity)", () => {
+    async function computeSha1HexUpper(input: string): Promise<string> {
+      const digest = await globalThis.crypto.subtle.digest(
+        "SHA-1",
+        new TextEncoder().encode(input)
+      );
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("")
+        .toUpperCase();
+    }
+
+    it("skips external lookup by default under Vitest test mode", async () => {
+      const fetchMock = vi.fn();
+      const candidate = ["Border", "Guard", "2026", "!#"].join("");
+      const err = await validatePasswordNotLeaked(candidate, {
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+      expect(err).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("transmits only the 5-character uppercase SHA-1 prefix and rejects matching breached suffixes", async () => {
+      const candidate = ["Leaked", "Sample", "2026", "!#"].join("");
+      const sha1 = await computeSha1HexUpper(candidate);
+      const expectedPrefix = sha1.slice(0, 5);
+      const expectedSuffix = sha1.slice(5);
+
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(
+          `00000000000000000000000000000000000:1\n${expectedSuffix}:42\n`,
+          { status: 200 }
+        )
+      );
+
+      const err = await validatePasswordNotLeaked(candidate, {
+        skipExternalInTest: false,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+
+      expect(err).toBe(LEAKED_PASSWORD_ERROR);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [requestedUrl] = fetchMock.mock.calls[0];
+      expect(requestedUrl).toBe(`https://api.pwnedpasswords.com/range/${expectedPrefix}`);
+      expect(requestedUrl).not.toContain(expectedSuffix);
+      expect(requestedUrl).not.toContain(candidate);
+    });
+
+    it("accepts passwords whose SHA-1 suffix is absent or zero-count padded", async () => {
+      const candidate = ["Unique", "Station", "2026", "!#"].join("");
+      const sha1 = await computeSha1HexUpper(candidate);
+      const expectedSuffix = sha1.slice(5);
+
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(
+          `${expectedSuffix}:0\nFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF:19\n`,
+          { status: 200 }
+        )
+      );
+
+      const err = await validatePasswordNotLeaked(candidate, {
+        skipExternalInTest: false,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+
+      expect(err).toBeNull();
+    });
+
+    it("fails open when HIBP API is unreachable, offline, or times out", async () => {
+      const candidate = ["Offline", "Station", "2026", "!#"].join("");
+      const failingFetch = vi.fn().mockRejectedValue(new Error("Network timeout"));
+
+      const errNetwork = await validatePasswordNotLeaked(candidate, {
+        skipExternalInTest: false,
+        fetchImpl: failingFetch as unknown as typeof fetch,
+      });
+      expect(errNetwork).toBeNull();
+
+      const http503Fetch = vi.fn().mockResolvedValue(
+        new Response("Service Unavailable", { status: 503 })
+      );
+      const err503 = await validatePasswordNotLeaked(candidate, {
+        skipExternalInTest: false,
+        fetchImpl: http503Fetch as unknown as typeof fetch,
+      });
+      expect(err503).toBeNull();
+    });
   });
 });
