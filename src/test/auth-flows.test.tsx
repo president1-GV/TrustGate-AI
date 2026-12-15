@@ -251,8 +251,12 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
     });
   });
 
-  describe("LoginPage credential enforcement & isolated demo sandbox", () => {
-    it("allows 1-click Demo Persona access strictly via isolated local sandbox without Supabase Auth bypass", async () => {
+  describe("LoginPage live station account selection & isolated air-gap mode", () => {
+    it("clears air-gap flag, pre-fills email, focuses password, and shows non-error sky-blue guidance without offline bypass", async () => {
+      const airgapEvents: Event[] = [];
+      const onAirgap = (e: Event) => airgapEvents.push(e);
+      window.addEventListener("tg:airgap_changed", onAirgap);
+
       const signInSpy = vi.spyOn(supabase.auth, "signInWithPassword");
 
       render(
@@ -269,6 +273,8 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
         expect(useAuthStore.getState().loading).toBe(false);
       });
 
+      localStorage.setItem("tg_simulate_airgap", "true");
+
       const airGapBtn = screen.getByRole("button", { name: /Air-Gapped Standalone Mode/i });
       expect(airGapBtn).not.toBeDisabled();
 
@@ -277,17 +283,20 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
         fireEvent.click(officerBtn);
       });
 
-      await waitFor(() => {
-        expect(useAuthStore.getState().isAuthenticated).toBe(true);
-      });
-      expect(localStorage.getItem("tg_simulate_airgap")).toBe("true");
-      expect(useAuthStore.getState().user?.role).toBe("officer");
-      expect(useAuthStore.getState().user?.name).toContain("Demo Sandbox");
-      expect(screen.queryByText(/Online authentication requires verified Supabase credentials/i)).not.toBeInTheDocument();
+      expect(localStorage.getItem("tg_simulate_airgap")).toBeNull();
+      expect(airgapEvents.length).toBeGreaterThanOrEqual(1);
+      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("officer@trustgate.ai");
+      expect(document.activeElement).toBe(screen.getByLabelText(/^Password$/i));
+      expect(screen.queryByText(/Authentication failed/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/Live Station Account Ready/i)).toBeInTheDocument();
+      expect(screen.getByText(/Enter your verified password above and click Sign in/i)).toBeInTheDocument();
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
       expect(signInSpy).not.toHaveBeenCalled();
+
+      window.removeEventListener("tg:airgap_changed", onAirgap);
     });
 
-    it("enforces loginOffline gating when called without offline/sandbox mode and supports Supervisor & Admin in sandbox", async () => {
+    it("enforces loginOffline gating while Supervisor & Admin station selectors pre-fill live Supabase credentials without entering offline sandbox", async () => {
       let capturedAuth: ReturnType<typeof useAuth> | null = null;
       function AuthHarness() {
         capturedAuth = useAuth();
@@ -316,33 +325,21 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
         /Air-gapped offline session is unavailable while online/i
       );
 
-      // Clicking Supervisor persona activates sandbox cleanly
       const supervisorBtn = screen.getByRole("button", { name: /Supervisor/i });
       await act(async () => {
         fireEvent.click(supervisorBtn);
       });
-      await waitFor(() => {
-        expect(useAuthStore.getState().isAuthenticated).toBe(true);
-      });
-      expect(useAuthStore.getState().user?.role).toBe("supervisor");
-
-      // Logout cleanly clears sandbox flag
-      await act(async () => {
-        await capturedAuth!.logout();
-      });
+      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("supervisor@trustgate.ai");
       expect(localStorage.getItem("tg_simulate_airgap")).toBeNull();
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
 
-      // Clicking Admin persona in Demo Sandbox enters admin preview locally without Supabase JWT
       const adminBtn = screen.getByRole("button", { name: /Admin/i });
       await act(async () => {
         fireEvent.click(adminBtn);
       });
-      await waitFor(() => {
-        expect(useAuthStore.getState().isAuthenticated).toBe(true);
-      });
-      expect(useAuthStore.getState().user?.role).toBe("admin");
-      expect(useAuthStore.getState().user?.name).toContain("Demo Sandbox");
+      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("admin@trustgate.ai");
+      expect(localStorage.getItem("tg_simulate_airgap")).toBeNull();
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
       expect(signInSpy).not.toHaveBeenCalled();
     });
 

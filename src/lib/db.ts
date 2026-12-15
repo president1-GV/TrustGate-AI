@@ -45,6 +45,227 @@ function isOfflineOrAirGap(): boolean {
   return offline || sim;
 }
 
+const DEAD_LEGACY_URL_MARKERS = [".insforge.app", ".insforge.site", "insforge.app/", "insforge.site/"];
+
+export function sanitizeMediaUrl(url: string | null | undefined): string | null {
+  if (!url || typeof url !== "string") return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("blob:") || lower.startsWith("supabase://storage/")) {
+    return null;
+  }
+  for (const marker of DEAD_LEGACY_URL_MARKERS) {
+    if (lower.includes(marker)) {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
+interface StorageObjectTarget {
+  bucket: string;
+  path: string;
+}
+
+function parseStorageTarget(
+  storageKey?: string | null,
+  storageBucket?: string | null,
+  storageUrl?: string | null
+): StorageObjectTarget | null {
+  const rawKey = typeof storageKey === "string" ? storageKey.trim().replace(/^\/+/, "") : "";
+  if (rawKey) {
+    if (rawKey.startsWith("screening-documents/")) {
+      return { bucket: "screening-documents", path: rawKey.slice("screening-documents/".length) };
+    }
+    if (rawKey.startsWith("reports/")) {
+      return { bucket: "reports", path: rawKey.slice("reports/".length) };
+    }
+    return {
+      bucket: (typeof storageBucket === "string" && storageBucket.trim()) || "screening-documents",
+      path: rawKey,
+    };
+  }
+
+  const rawUrl = typeof storageUrl === "string" ? storageUrl.trim() : "";
+  if (rawUrl.toLowerCase().startsWith("supabase://storage/")) {
+    const rest = rawUrl.slice("supabase://storage/".length).replace(/^\/+/, "");
+    const slashIdx = rest.indexOf("/");
+    if (slashIdx > 0 && slashIdx < rest.length - 1) {
+      return {
+        bucket: rest.slice(0, slashIdx),
+        path: rest.slice(slashIdx + 1),
+      };
+    }
+  }
+  return null;
+}
+
+function storageTargetCacheKey(target: StorageObjectTarget): string {
+  return `${target.bucket}::${target.path}`;
+}
+
+export async function resolveSignedStorageUrls(
+  targets: StorageObjectTarget[],
+  expiresInSeconds = 300
+): Promise<Map<string, string>> {
+  const signedMap = new Map<string, string>();
+  if (targets.length === 0 || isOfflineOrAirGap() || typeof supabase.storage?.from !== "function") {
+    return signedMap;
+  }
+
+  const pathsByBucket = new Map<string, Set<string>>();
+  for (const t of targets) {
+    const bucket = t.bucket?.trim();
+    const cleanPath = t.path?.trim().replace(/^\/+/, "");
+    if (!bucket || !cleanPath) continue;
+    let bucketSet = pathsByBucket.get(bucket);
+    if (!bucketSet) {
+      bucketSet = new Set<string>();
+      pathsByBucket.set(bucket, bucketSet);
+    }
+    bucketSet.add(cleanPath);
+  }
+
+  for (const [bucket, pathSet] of pathsByBucket.entries()) {
+    const allPaths = Array.from(pathSet);
+    const bucketClient = supabase.storage.from(bucket) as unknown as {
+      createSignedUrls?: (
+        paths: string[],
+        expiresIn: number
+      ) => Promise<{
+        data: Array<{ error?: string | null; path?: string | null; signedUrl?: string | null }> | null;
+        error: unknown;
+      }>;
+    };
+    if (typeof bucketClient?.createSignedUrls !== "function") {
+      continue;
+    }
+
+    for (let i = 0; i < allPaths.length; i += 50) {
+      const batch = allPaths.slice(i, i + 50);
+      try {
+        const { data, error } = await bucketClient.createSignedUrls(batch, expiresInSeconds);
+        if (error || !Array.isArray(data)) continue;
+        for (let idx = 0; idx < data.length; idx++) {
+          const item = data[idx];
+          if (!item || item.error || !item.signedUrl) continue;
+          const returnedPath = (item.path || batch[idx] || "").replace(/^\/+/, "");
+          if (returnedPath) {
+            signedMap.set(`${bucket}::${returnedPath}`, item.signedUrl);
+          }
+          if (batch[idx]) {
+            signedMap.set(`${bucket}::${batch[idx]}`, item.signedUrl);
+          }
+        }
+      } catch {
+        // Ignore storage signing errors so DB rows still render cleanly
+      }
+    }
+  }
+
+  return signedMap;
+}
+
+async function attachLiveCaseThumbnails(cases: CaseRow[]): Promise<CaseRow[]> {
+  for (const c of cases) {
+    const clean = sanitizeMediaUrl(c.storage_url) || sanitizeMediaUrl(c.image_url);
+    c.storage_url = clean;
+    c.image_url = clean;
+  }
+
+  if (cases.length === 0 || isOfflineOrAirGap()) {
+    return cases;
+  }
+
+  const caseIds = cases.map((c) => c.id).filter(Boolean);
+  if (caseIds.length === 0) return cases;
+
+  try {
+    const allDocs: any[] = [];
+    for (let i = 0; i < caseIds.length; i += 100) {
+      const chunk = caseIds.slice(i, i + 100);
+      const docsRes = await supabase
+        .from("documents")
+        .select("id,case_id,document_type,storage_url,storage_key,storage_bucket")
+        .in("case_id", chunk);
+      if (!docsRes.error && Array.isArray(docsRes.data)) {
+        allDocs.push(...docsRes.data);
+      }
+    }
+
+    const docMediaByCase = new Map<
+      string,
+      { url: string | null; target: StorageObjectTarget | null }
+    >();
+    const docIdsNeedingImg: string[] = [];
+    const docToCaseMap = new Map<string, string>();
+
+    for (const d of allDocs) {
+      if (!d?.case_id) continue;
+      if (d.id) docToCaseMap.set(d.id, d.case_id);
+      const cleanUrl = sanitizeMediaUrl(d.storage_url);
+      const target = parseStorageTarget(d.storage_key, d.storage_bucket, d.storage_url);
+      const existing = docMediaByCase.get(d.case_id);
+      if (!existing || (!existing.target && target) || (!existing.url && cleanUrl)) {
+        docMediaByCase.set(d.case_id, { url: cleanUrl, target });
+      }
+      if (!target && !cleanUrl && d.id) {
+        docIdsNeedingImg.push(d.id);
+      }
+    }
+
+    if (docIdsNeedingImg.length > 0) {
+      for (let i = 0; i < docIdsNeedingImg.length; i += 100) {
+        const chunk = docIdsNeedingImg.slice(i, i + 100);
+        try {
+          const imgRes = await supabase
+            .from("document_images")
+            .select("id,document_id,storage_url,storage_key")
+            .in("document_id", chunk);
+          if (!imgRes.error && Array.isArray(imgRes.data)) {
+            for (const img of imgRes.data) {
+              const targetCaseId = docToCaseMap.get(img.document_id);
+              if (!targetCaseId) continue;
+              const cleanUrl = sanitizeMediaUrl(img.storage_url);
+              const target = parseStorageTarget(img.storage_key, "screening-documents", img.storage_url);
+              const existing = docMediaByCase.get(targetCaseId);
+              if (!existing || (!existing.target && target) || (!existing.url && cleanUrl)) {
+                docMediaByCase.set(targetCaseId, { url: cleanUrl, target });
+              }
+            }
+          }
+        } catch (imgErr) {
+          console.warn("[TrustGate] Error fetching document_images for thumbnails:", imgErr);
+        }
+      }
+    }
+
+    const targets: StorageObjectTarget[] = [];
+    for (const media of docMediaByCase.values()) {
+      if (media.target) targets.push(media.target);
+    }
+    const signedMap = await resolveSignedStorageUrls(targets, 300);
+
+    for (const c of cases) {
+      const media = docMediaByCase.get(c.id);
+      const signed = media?.target ? signedMap.get(storageTargetCacheKey(media.target)) : undefined;
+      const resolved =
+        signed ||
+        media?.url ||
+        sanitizeMediaUrl(c.storage_url) ||
+        sanitizeMediaUrl(c.image_url) ||
+        null;
+      c.storage_url = resolved;
+      c.image_url = resolved;
+    }
+  } catch (docErr) {
+    console.warn("[TrustGate] Error attaching live document thumbnails:", docErr);
+  }
+
+  return cases;
+}
+
 export { getUserScannedSpecimens, registerUserScannedSpecimen };
 
 export type CaseStatus =
@@ -677,11 +898,17 @@ export async function fetchCaseDetails(
       const mrz = mrzArr[0] ?? null;
       const tampering = tampArr[0] ?? null;
       const face = faceArr[0] ?? null;
-      const resolvedDocStorageUrl = d.storage_url || (d.storage_key ? `supabase://storage/${d.storage_bucket || "screening-documents"}/${d.storage_key}` : null);
+      const cleanDocUrl = sanitizeMediaUrl(d.storage_url);
+      const rawImgs = Array.isArray(d.images) ? d.images : [];
       return {
         ...d,
-        storage_url: resolvedDocStorageUrl,
-        images: Array.isArray(d.images) ? d.images : [],
+        storage_url: cleanDocUrl,
+        _storageTarget: parseStorageTarget(d.storage_key, d.storage_bucket, d.storage_url),
+        images: rawImgs.map((img: any) => ({
+          ...img,
+          storage_url: sanitizeMediaUrl(img?.storage_url),
+          _storageTarget: parseStorageTarget(img?.storage_key, d.storage_bucket || "screening-documents", img?.storage_url),
+        })),
         ocr: ocr
           ? {
               ...ocr,
@@ -700,6 +927,29 @@ export async function fetchCaseDetails(
         face,
       };
     });
+
+    const detailStorageTargets: StorageObjectTarget[] = [];
+    for (const d of documents as any[]) {
+      if (d._storageTarget) detailStorageTargets.push(d._storageTarget);
+      for (const img of d.images ?? []) {
+        if (img._storageTarget) detailStorageTargets.push(img._storageTarget);
+      }
+    }
+    const detailSignedMap = await resolveSignedStorageUrls(detailStorageTargets, 300);
+    for (const d of documents as any[]) {
+      const docSigned = d._storageTarget ? detailSignedMap.get(storageTargetCacheKey(d._storageTarget)) : undefined;
+      d.storage_url = docSigned || sanitizeMediaUrl(d.storage_url) || null;
+      delete d._storageTarget;
+      for (const img of d.images ?? []) {
+        const imgSigned = img._storageTarget ? detailSignedMap.get(storageTargetCacheKey(img._storageTarget)) : undefined;
+        img.storage_url = imgSigned || sanitizeMediaUrl(img.storage_url) || null;
+        delete img._storageTarget;
+      }
+      if (!d.storage_url && Array.isArray(d.images)) {
+        const firstValidImg = d.images.find((i: any) => i.storage_url);
+        if (firstValidImg?.storage_url) d.storage_url = firstValidImg.storage_url;
+      }
+    }
 
     // Keep documents honest and empty when no document rows exist in database.
 
@@ -732,7 +982,7 @@ export async function fetchCaseDetails(
       } as AuditLogRow;
     });
 
-    row.storage_url = row.storage_url || documents[0]?.storage_url || null;
+    row.storage_url = sanitizeMediaUrl(row.storage_url) || documents[0]?.storage_url || null;
     row.image_url = row.storage_url;
 
     return {
@@ -816,6 +1066,7 @@ export async function listCasesForManagement(filters: {
 
     if (res.error) throw res.error;
     let rows: CaseRow[] = (res.data ?? []).map(toCaseRow);
+    rows = await attachLiveCaseThumbnails(rows);
     if (filters.search?.trim()) {
       const s = filters.search.trim().toLowerCase();
       rows = rows.filter((r) => {
@@ -900,61 +1151,9 @@ export async function listCasesForDashboard(): Promise<DashboardSummary> {
       console.warn("[TrustGate] Recent cases query note:", recentErr);
     }
 
-    // Attach live document images & thumbnails to recent cases
+    // Attach live signed document images & thumbnails to recent cases
     if (recentCases.length > 0) {
-      try {
-        const caseIds = recentCases.map((c) => c.id);
-        const docsRes = await supabase
-          .from("documents")
-          .select("id,case_id,document_type,storage_url,storage_key")
-          .in("case_id", caseIds);
-        if (docsRes.data && docsRes.data.length > 0) {
-          const docMap = new Map<string, string>();
-          const docIds: string[] = [];
-          for (const d of docsRes.data) {
-            if (d.id) docIds.push(d.id);
-            if (d.case_id && d.storage_url) {
-              docMap.set(d.case_id, d.storage_url);
-            }
-          }
-          // Also link from document_images if storage_url was stored there
-          if (docIds.length > 0) {
-            try {
-              const imgRes = await supabase
-                .from("document_images")
-                .select("id,document_id,storage_url,storage_key")
-                .in("document_id", docIds);
-              if (imgRes.data && imgRes.data.length > 0) {
-                const docToCaseMap = new Map<string, string>();
-                for (const d of docsRes.data) {
-                  if (d.id && d.case_id) docToCaseMap.set(d.id, d.case_id);
-                }
-                for (const img of imgRes.data) {
-                  const targetCaseId = docToCaseMap.get(img.document_id);
-                  if (targetCaseId && img.storage_url && !docMap.has(targetCaseId)) {
-                    docMap.set(targetCaseId, img.storage_url);
-                  }
-                }
-              }
-            } catch (imgErr) {
-              console.warn("[TrustGate] Error fetching document_images for thumbnails:", imgErr);
-            }
-          }
-          for (const c of recentCases) {
-            const url = docMap.get(c.id);
-            if (url) {
-              c.storage_url = url;
-              c.image_url = url;
-            }
-          }
-        }
-      } catch (docErr) {
-        console.warn("[TrustGate] Error fetching document thumbnails for recent cases:", docErr);
-      }
-
-      for (const c of recentCases) {
-        c.image_url = c.storage_url || null;
-      }
+      await attachLiveCaseThumbnails(recentCases);
     }
 
     const totalCases = all.length;
@@ -1641,10 +1840,13 @@ export async function listReports(): Promise<ReportRow[]> {
       r.payload?.sections?.overview?.status ||
       "UNDER_REVIEW";
 
-    const storageUrl =
-      r.storage_url ||
-      linkedCase?.storage_url ||
-      docMedia?.url ||
+    const docTarget = parseStorageTarget(docMedia?.key, "screening-documents", docMedia?.url);
+    const reportTarget = parseStorageTarget(r.storage_key, "reports", r.storage_url);
+
+    const rawCleanUrl =
+      sanitizeMediaUrl(r.storage_url) ||
+      sanitizeMediaUrl(linkedCase?.storage_url) ||
+      sanitizeMediaUrl(docMedia?.url) ||
       null;
 
     return {
@@ -1654,8 +1856,11 @@ export async function listReports(): Promise<ReportRow[]> {
       format: r.format || "json",
       payload: r.payload,
       created_at: r.created_at,
-      storage_url: storageUrl,
+      storage_url: rawCleanUrl,
       storage_key: r.storage_key || docMedia?.key || null,
+      _docTarget: docTarget,
+      _reportTarget: reportTarget,
+      _caseCleanUrl: sanitizeMediaUrl(docMedia?.url) || sanitizeMediaUrl(linkedCase?.storage_url) || rawCleanUrl,
       cases: {
         id: r.case_id,
         case_code: caseCode,
@@ -1664,12 +1869,33 @@ export async function listReports(): Promise<ReportRow[]> {
         status,
         risk_score: riskScore,
         risk_level: riskLevel,
-        storage_url: storageUrl,
-        image_url: storageUrl,
+        storage_url: rawCleanUrl,
+        image_url: rawCleanUrl,
       },
       generator: matchedProfile ?? { display_name: "Authorized Operator", badge_id: null },
     };
   });
+
+  const reportTargets: StorageObjectTarget[] = [];
+  for (const item of formattedReports as any[]) {
+    if (item._docTarget) reportTargets.push(item._docTarget);
+    if (item._reportTarget) reportTargets.push(item._reportTarget);
+  }
+  const reportSignedMap = await resolveSignedStorageUrls(reportTargets, 300);
+  for (const item of formattedReports as any[]) {
+    const docSigned = item._docTarget ? reportSignedMap.get(storageTargetCacheKey(item._docTarget)) : undefined;
+    const reportSigned = item._reportTarget ? reportSignedMap.get(storageTargetCacheKey(item._reportTarget)) : undefined;
+    const casePhotoUrl = docSigned || item._caseCleanUrl || null;
+    const resolvedReportUrl = casePhotoUrl || reportSigned || item.storage_url || null;
+    item.storage_url = resolvedReportUrl;
+    if (item.cases) {
+      item.cases.storage_url = casePhotoUrl || resolvedReportUrl;
+      item.cases.image_url = casePhotoUrl || resolvedReportUrl;
+    }
+    delete item._docTarget;
+    delete item._reportTarget;
+    delete item._caseCleanUrl;
+  }
 
   formattedReports.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   return formattedReports;

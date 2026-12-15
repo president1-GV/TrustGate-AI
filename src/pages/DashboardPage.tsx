@@ -46,6 +46,15 @@ import {
   type DashboardSummary,
   type CaseRow,
 } from "@/lib/db";
+
+function isDashboardAirGap(): boolean {
+  const offline = typeof navigator !== "undefined" && !navigator.onLine;
+  let sim = false;
+  try {
+    sim = typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true";
+  } catch {}
+  return offline || sim;
+}
 import {
   resolveSpecimenUrl,
   getUserScannedSpecimens,
@@ -271,11 +280,25 @@ export function DashboardPage() {
     };
     window.addEventListener("storage", onStorage);
 
-    const unsubscribeRealtime = subscribeToRealtimeTable(
+    const unsubscribeRealtimeCases = subscribeToRealtimeTable(
       "dashboard-cases-sync",
       "cases",
       () => onUpdate()
     );
+    const unsubscribeRealtimeDocs = subscribeToRealtimeTable(
+      "dashboard-documents-sync",
+      "documents",
+      () => onUpdate()
+    );
+    const unsubscribeRealtimeDocImages = subscribeToRealtimeTable(
+      "dashboard-doc-images-sync",
+      "document_images",
+      () => onUpdate()
+    );
+    const onNetworkOrAirGapChange = () => onUpdate();
+    window.addEventListener("tg:airgap_changed", onNetworkOrAirGapChange);
+    window.addEventListener("online", onNetworkOrAirGapChange);
+    window.addEventListener("offline", onNetworkOrAirGapChange);
     return () => {
       active = false;
       window.removeEventListener("trustgate:case_saved", onUpdate);
@@ -283,7 +306,12 @@ export function DashboardPage() {
       window.removeEventListener("tg:new_alert", onUpdate);
       window.removeEventListener("tg:db_updated", onUpdate);
       window.removeEventListener("storage", onStorage);
-      unsubscribeRealtime();
+      window.removeEventListener("tg:airgap_changed", onNetworkOrAirGapChange);
+      window.removeEventListener("online", onNetworkOrAirGapChange);
+      window.removeEventListener("offline", onNetworkOrAirGapChange);
+      unsubscribeRealtimeCases();
+      unsubscribeRealtimeDocs();
+      unsubscribeRealtimeDocImages();
       if (bc) bc.close();
     };
   }, [queryClient, refetch]);
@@ -396,7 +424,7 @@ export function DashboardPage() {
       accent: "sky",
       label: "Total Cases",
       value: displayTotalCases.toLocaleString(),
-      subValue: "Live Supabase DB",
+      subValue: isDashboardAirGap() ? "Local Offline Sandbox" : "Live Supabase DB",
       badge: {
         text: "PERSISTED",
         variant: "sky",
@@ -534,18 +562,27 @@ export function DashboardPage() {
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
               <span>Command Center</span>
             </h1>
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/90 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/90 shadow-2xs">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-              </span>
-              <span>LIVE DATABASE</span>
-            </div>
+            {isDashboardAirGap() ? (
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-amber-50 text-amber-800 border border-amber-200/90 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/90 shadow-2xs">
+                <span className="h-2 w-2 rounded-full bg-amber-500" />
+                <span>AIR-GAPPED SANDBOX</span>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/90 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/90 shadow-2xs">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                </span>
+                <span>LIVE DATABASE</span>
+              </div>
+            )}
 
           </div>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 flex items-center gap-2 flex-wrap">
             <span>
-              Real-time operational overview connected to live Supabase PostgreSQL database ({displayTotalCases} active records).
+              {isDashboardAirGap()
+                ? `Isolated air-gapped local IndexedDB sandbox (${displayTotalCases} local records).`
+                : `Real-time operational overview connected to live Supabase PostgreSQL database (${displayTotalCases} active records).`}
             </span>
             {dataUpdatedAt > 0 && (
               <span className="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-500/20 shadow-2xs">
@@ -629,8 +666,8 @@ export function DashboardPage() {
             </div>
           </div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-            <span className="h-1.5 w-1.5 rounded-full bg-signal-blue animate-pulse" />
-            <span>REAL-TIME SUPABASE TELEMETRY</span>
+            <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${isDashboardAirGap() ? "bg-amber-500" : "bg-signal-blue"}`} />
+            <span>{isDashboardAirGap() ? "AIR-GAPPED LOCAL TELEMETRY" : "REAL-TIME SUPABASE TELEMETRY"}</span>
           </div>
         </div>
 

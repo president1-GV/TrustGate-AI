@@ -44,6 +44,7 @@ export function LoginPage() {
   const [searchParams] = useSearchParams();
   const [showPass, setShowPass] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = React.useState<string | null>(null);
   const [quickLoggingIn, setQuickLoggingIn] = React.useState<string | null>(null);
   const isInactivity = searchParams.get("reason") === "inactivity";
 
@@ -62,6 +63,8 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    setValue,
+    setFocus,
     formState: { errors, isSubmitting },
   } = useForm<LoginForm>({
     resolver: zodResolver(loginSchema),
@@ -70,6 +73,8 @@ export function LoginPage() {
 
   async function onSubmit(values: LoginForm) {
     setErrorMsg(null);
+    setInfoMsg(null);
+    clearLocalSandbox();
     try {
       await login(values.email, values.password);
       const currentUser = useAuthStore.getState().user;
@@ -94,35 +99,29 @@ export function LoginPage() {
     } catch {}
   };
 
-  const handleQuickLogin = async (email: string) => {
-    setQuickLoggingIn(email);
-    setErrorMsg(null);
-    const demoRoles: Record<string, "officer" | "supervisor" | "admin" | "analyst"> = {
-      "officer@trustgate.ai": "officer",
-      "supervisor@trustgate.ai": "supervisor",
-      "admin@trustgate.ai": "admin",
-      "analyst@trustgate.ai": "analyst",
-    };
-    const targetRole = demoRoles[email.toLowerCase()] || "officer";
-
+  const clearLocalSandbox = () => {
     try {
-      activateLocalSandbox();
-      loginOffline(targetRole, email);
-      navigate("/dashboard", { replace: true });
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "Unable to launch local demo sandbox."
-      );
-    } finally {
-      setQuickLoggingIn(null);
-    }
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("tg_simulate_airgap");
+        window.dispatchEvent(new Event("tg:airgap_changed"));
+      }
+    } catch {}
+  };
+
+  const handleQuickLogin = (email: string) => {
+    setErrorMsg(null);
+    clearLocalSandbox();
+    setValue("email", email, { shouldDirty: true, shouldValidate: true });
+    setInfoMsg(
+      `Station account ${email} selected for live Supabase sign-in. Enter your verified password above and click Sign in.`
+    );
+    setFocus("password");
   };
 
   const handleAirGapEnter = () => {
     setQuickLoggingIn("airgap");
     setErrorMsg(null);
+    setInfoMsg(null);
     try {
       activateLocalSandbox();
       loginOffline("officer");
@@ -224,6 +223,17 @@ export function LoginPage() {
             </Alert>
           )}
 
+          {infoMsg && !errorMsg && (
+            <Alert variant="default" className="mb-5 border-sky-200 bg-sky-50/90 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
+              <AlertTitle className="text-xs font-semibold text-sky-900 dark:text-sky-200">
+                Live Station Account Ready
+              </AlertTitle>
+              <AlertDescription className="text-xs text-sky-800 dark:text-sky-200/90">
+                {infoMsg}
+              </AlertDescription>
+            </Alert>
+          )}
+
           {errorMsg && (
             <Alert severity="destructive" className="mb-5">
               <AlertTitle className="text-xs">Authentication failed</AlertTitle>
@@ -316,14 +326,14 @@ export function LoginPage() {
             </Button>
           </form>
 
-          {/* Quick Demo Role Presets (Preserved exactly for convenience) */}
+          {/* Quick Station Account Selectors (Pre-fills email for live Supabase Auth) */}
           <div className="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800">
             <div className="flex items-center justify-between mb-2.5">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                DEMO PERSONAS (INSTANT ACCESS)
+                STATION ACCOUNTS (LIVE SUPABASE)
               </span>
               <span className="text-[10px] text-sky-800 dark:text-signal-cyan font-mono bg-sky-50 dark:bg-signal-cyan/10 px-1.5 py-0.5 rounded border border-sky-200 dark:border-signal-cyan/20 font-semibold">
-                1-CLICK → LOCAL SANDBOX
+                SELECT → LIVE SIGN-IN
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -352,7 +362,7 @@ export function LoginPage() {
                     {quickLoggingIn === persona.email ? (
                       <Loader2 className="h-3 w-3 animate-spin text-signal-blue" />
                     ) : (
-                      <span className="text-[9px] text-slate-400 group-hover:text-signal-blue font-mono">→ Enter</span>
+                      <span className="text-[9px] text-slate-400 group-hover:text-signal-blue font-mono">→ Fill</span>
                     )}
                   </div>
                   <div className="text-[10px] text-slate-500 truncate mt-0.5 font-medium">
@@ -386,7 +396,7 @@ export function LoginPage() {
               </span>
             </button>
             <p className="mt-2 text-[10px] text-slate-500 dark:text-slate-400 text-center">
-              Demo &amp; Air-Gap sessions run strictly in local browser storage with zero live server privileges.
+              Station accounts sign in via live Supabase Auth; Air-Gap Standalone Mode runs strictly in local browser storage.
             </p>
           </div>
 

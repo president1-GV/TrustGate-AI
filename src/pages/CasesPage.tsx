@@ -92,11 +92,25 @@ export function CasesPage() {
     };
     window.addEventListener("storage", onStorage);
 
-    const unsubscribeRealtime = subscribeToRealtimeTable(
+    const unsubscribeRealtimeCases = subscribeToRealtimeTable(
       "cases-page-sync",
       "cases",
       () => onUpdate()
     );
+    const unsubscribeRealtimeDocs = subscribeToRealtimeTable(
+      "cases-page-documents-sync",
+      "documents",
+      () => onUpdate()
+    );
+    const unsubscribeRealtimeDocImages = subscribeToRealtimeTable(
+      "cases-page-doc-images-sync",
+      "document_images",
+      () => onUpdate()
+    );
+    const onNetworkOrAirGapChange = () => onUpdate();
+    window.addEventListener("tg:airgap_changed", onNetworkOrAirGapChange);
+    window.addEventListener("online", onNetworkOrAirGapChange);
+    window.addEventListener("offline", onNetworkOrAirGapChange);
 
     return () => {
       active = false;
@@ -105,7 +119,12 @@ export function CasesPage() {
       window.removeEventListener("tg:db_updated", onUpdate);
       window.removeEventListener("tg:new_alert", onUpdate);
       window.removeEventListener("storage", onStorage);
-      unsubscribeRealtime();
+      window.removeEventListener("tg:airgap_changed", onNetworkOrAirGapChange);
+      window.removeEventListener("online", onNetworkOrAirGapChange);
+      window.removeEventListener("offline", onNetworkOrAirGapChange);
+      unsubscribeRealtimeCases();
+      unsubscribeRealtimeDocs();
+      unsubscribeRealtimeDocImages();
       if (bc) bc.close();
     };
   }, [refetch]);

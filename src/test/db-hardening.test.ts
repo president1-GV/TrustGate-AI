@@ -6,6 +6,7 @@ import {
   listCasesForManagement,
   fetchCaseDetails,
   listReports,
+  sanitizeMediaUrl,
   saveScreeningCase,
   saveReport,
 } from "@/lib/db";
@@ -332,6 +333,101 @@ describe("DB Hardening & Real-Data Integrity (src/lib/db.ts)", () => {
           payload: {},
         })
       ).rejects.toThrow(/Forbidden/i);
+    });
+
+    it("resolves live Supabase Storage createSignedUrls thumbnails and filters dead legacy URLs (insforge.app, insforge.site, blob:)", async () => {
+      expect(sanitizeMediaUrl("blob:https://trustgate-ai-ten.vercel.app/123")).toBeNull();
+      expect(sanitizeMediaUrl("https://i8yy29ec.us-east.insforge.app/api/storage/buckets/screening-documents/a.jpg")).toBeNull();
+      expect(sanitizeMediaUrl("https://i8yy29ec.insforge.site/capture.jpg")).toBeNull();
+      expect(sanitizeMediaUrl("supabase://storage/screening-documents/cases/TG-1/doc.jpg")).toBeNull();
+      expect(sanitizeMediaUrl("https://alpqjoebpzvllhjfbfqo.supabase.co/storage/v1/object/sign/screening-documents/a.jpg?token=ok")).toContain("supabase.co");
+      expect(sanitizeMediaUrl("/specimens/capture.jpg")).toBe("/specimens/capture.jpg");
+
+      const token = makeActiveJwt();
+      vi.spyOn(supabase.auth, "getSession").mockResolvedValue({
+        data: { session: { access_token: token } as any },
+        error: null,
+      });
+
+      const caseRow = {
+        id: "case-signed-1",
+        case_code: "TG-SIGNED-01",
+        created_by: "90cb3e0d-6bb6-435b-b9b2-8cf4afdbcbf8",
+        created_at: "2026-10-15T10:00:00Z",
+        updated_at: "2026-10-15T10:00:00Z",
+        document_type: "aadhaar",
+        country_code: "IND",
+        status: "UNDER_REVIEW",
+        risk_score: 22,
+        risk_level: "LOW",
+        review_status: "PENDING",
+        priority: "NORMAL",
+        is_demo: false,
+        storage_url: "https://i8yy29ec.us-east.insforge.app/api/storage/stale.jpg",
+      };
+
+      const docRow = {
+        id: "doc-signed-1",
+        case_id: "case-signed-1",
+        document_type: "aadhaar",
+        storage_url: "blob:https://old-host/dead-blob-uuid",
+        storage_key: "cases/TG-SIGNED-01/documents/capture.jpg",
+        storage_bucket: "screening-documents",
+      };
+
+      const reportRow = {
+        id: "rep-signed-1",
+        case_id: "case-signed-1",
+        generated_by: "90cb3e0d-6bb6-435b-b9b2-8cf4afdbcbf8",
+        format: "json",
+        payload: { risk: { score: 22, level: "LOW" } },
+        storage_url: "https://i8yy29ec.insforge.site/dead-report.jpg",
+        storage_key: null,
+        created_at: "2026-10-15T10:01:00Z",
+      };
+
+      const createSignedUrlsMock = vi.fn(async (paths: string[]) => ({
+        data: paths.map((p) => ({
+          path: p,
+          signedUrl: `https://alpqjoebpzvllhjfbfqo.supabase.co/storage/v1/object/sign/screening-documents/${p}?token=live_signed_tok`,
+          error: null,
+        })),
+        error: null,
+      }));
+      vi.spyOn(supabase.storage, "from").mockImplementation(() => ({
+        createSignedUrls: createSignedUrlsMock,
+      }) as any);
+
+      vi.spyOn(supabase, "from").mockImplementation((table: string) => {
+        if (table === "cases") return makeChainWithResult({ data: [caseRow], error: null });
+        if (table === "documents") return makeChainWithResult({ data: [docRow], error: null });
+        if (table === "reports") return makeChainWithResult({ data: [reportRow], error: null });
+        if (table === "profiles") return makeChainWithResult({ data: [], error: null });
+        return makeChainWithResult({ data: [], error: null });
+      });
+
+      const managed = await listCasesForManagement({});
+      expect(managed).toHaveLength(1);
+      expect(managed[0].storage_url).toBe(
+        "https://alpqjoebpzvllhjfbfqo.supabase.co/storage/v1/object/sign/screening-documents/cases/TG-SIGNED-01/documents/capture.jpg?token=live_signed_tok"
+      );
+      expect(managed[0].image_url).toBe(managed[0].storage_url);
+
+      const dash = await listCasesForDashboard();
+      expect(dash.recentCases[0].image_url).toContain("token=live_signed_tok");
+      expect(dash.recentCases[0].image_url).not.toContain("insforge");
+      expect(dash.recentCases[0].image_url).not.toContain("blob:");
+
+      const reps = await listReports();
+      expect(reps).toHaveLength(1);
+      expect(reps[0].storage_url).toContain("token=live_signed_tok");
+      expect(reps[0].cases?.image_url).toContain("token=live_signed_tok");
+
+      // When createSignedUrls fails and DB holds dead legacy URLs, dead URLs must be stripped to null
+      createSignedUrlsMock.mockResolvedValueOnce({ data: null as any, error: { message: "unavailable" } as any });
+      const fallbackManaged = await listCasesForManagement({});
+      expect(fallbackManaged[0].storage_url).toBeNull();
+      expect(fallbackManaged[0].image_url).toBeNull();
     });
   });
 });
