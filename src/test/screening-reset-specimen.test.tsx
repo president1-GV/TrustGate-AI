@@ -88,4 +88,16 @@ describe("Screening Workspace & Reset Option Verification", () => {
     expect(img).toBeInTheDocument();
     expect(img.getAttribute("src")).toBe(blobUrl);
   });
+
+  it("DocumentViewer does NOT contaminate live view with unrelated stock /specimens/ images on dead legacy URLs", () => {
+    localStorage.removeItem("tg_simulate_airgap");
+    render(
+      <DocumentViewer
+        imageUrl="https://legacy.insforge.app/api/storage/buckets/screening-documents/expired.jpg"
+      />
+    );
+
+    expect(screen.queryAllByRole("img").length).toBe(0);
+    expect(screen.getByText(/BORDER INSPECTION SCANNER/i)).toBeInTheDocument();
+  });
 });

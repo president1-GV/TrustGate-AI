@@ -36,7 +36,7 @@ function main() {
   console.log("\n2. Production bundle built cleanly in dist/");
   console.log(`   Supabase Backend: ${supabaseUrl}`);
   console.log(`   App Origin:       ${appUrl}`);
-  console.log("   Note: Configure hosting provider (Vercel / Cloudflare / InsForge site) to serve dist/ with SPA rewrite -> /index.html.");
+  console.log("   Note: Configure Vercel production deployment to serve dist/ with SPA rewrite -> /index.html.");
 }
 
 main();

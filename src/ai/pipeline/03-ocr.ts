@@ -562,8 +562,9 @@ export async function runOcr(
   let orientedCanvas = canvas;
   let orientationApplied = 0;
 
+  let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
   try {
-    const worker = await createWorker("eng");
+    worker = await createWorker("eng");
 
     // If image is portrait (W < H), a standard ID card is rotated sideways:
     if (canvas.width < canvas.height) {
@@ -615,11 +616,18 @@ export async function runOcr(
         }
       }
     }
-    await worker.terminate();
   } catch (err) {
     console.warn("[TrustGate OCR] Tesseract fallback error or timeout:", err);
     rawText = "";
     overallConfidence = 0;
+  } finally {
+    if (worker) {
+      try {
+        await worker.terminate();
+      } catch {
+        // ignore cleanup failure
+      }
+    }
   }
 
   const fields: OcrField[] = [];

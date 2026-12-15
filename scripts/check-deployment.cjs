@@ -15,7 +15,7 @@ function readEnvValue(key) {
   return "";
 }
 
-const TARGET_HOST = "i8yy29ec.insforge.site";
+const TARGET_HOST = "trustgate-ai-ten.vercel.app";
 const SUPABASE_URL = (readEnvValue("VITE_SUPABASE_URL") || "https://alpqjoebpzvllhjfbfqo.supabase.co").replace(/\/+$/, "");
 const SUPABASE_ANON_KEY = readEnvValue("VITE_SUPABASE_ANON_KEY");
 

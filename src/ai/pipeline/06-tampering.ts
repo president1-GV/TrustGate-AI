@@ -62,11 +62,28 @@ export async function detectTampering(
   canvas: HTMLCanvasElement,
   _quality: ImageQualityResult
 ): Promise<TamperingResult> {
+  if (!canvas || canvas.width < 32 || canvas.height < 32) {
+    return {
+      probability: 0,
+      confidence: 0,
+      severity: "NONE",
+      regions: [],
+      analysisScope: "Not evaluated (insufficient image dimensions for 16x16 ELA blocks)",
+      limitations: [
+        "Error Level Analysis requires minimum 32x32 pixel dimensions.",
+      ],
+      verdict: "NOT_EVALUATED",
+    };
+  }
+
   let blocks: { mean: number; bx: number; by: number; bw: number; bh: number }[] = [];
 
   try {
     const d95 = canvas.toDataURL("image/jpeg", 0.95);
     const d70 = canvas.toDataURL("image/jpeg", 0.70);
+    if (d95 === "data:," || d70 === "data:,") {
+      throw new Error("JPEG encoding unavailable");
+    }
     const c95 = await canvasFromDataUrl(d95);
     const c70 = await canvasFromDataUrl(d70);
     const W = c95.width;
@@ -112,7 +129,17 @@ export async function detectTampering(
   }
 
   if (blocks.length === 0) {
-    return { probability: 0, confidence: 90, severity: "NONE", regions: [] };
+    return {
+      probability: 0,
+      confidence: 0,
+      severity: "NONE",
+      regions: [],
+      analysisScope: "Not evaluated (insufficient image blocks or ELA decode error)",
+      limitations: [
+        "Error Level Analysis could not execute due to insufficient dimensions or JPEG encode/decode failure.",
+      ],
+      verdict: "NOT_EVALUATED",
+    };
   }
 
   // Calculate baseline mean and standard deviation of ELA differences across all blocks

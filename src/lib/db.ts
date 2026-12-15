@@ -2219,7 +2219,7 @@ export async function autoCheckinCameraScan(params: {
     let storageKey: string | undefined;
     let storageBucket: string | undefined;
 
-    if (!storageUrl && typeof navigator !== "undefined" && navigator.onLine && params.file) {
+    if (!storageUrl && !isOfflineOrAirGap() && typeof navigator !== "undefined" && navigator.onLine && params.file) {
       try {
         const up = await uploadScreeningDocument(params.file, caseCode);
         if (up?.url) {

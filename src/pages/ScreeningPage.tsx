@@ -827,7 +827,7 @@ export function ScreeningPage() {
           new CustomEvent("tg:new_alert", {
             detail: {
               title: `🚨 ${r.risk.level} Risk Document Intercepted (#TG-${Date.now().toString().slice(-4)})`,
-              body: `Risk score: ${(r.risk.score * 100).toFixed(0)}%. Flagged ${r.tampering?.regions?.length || 0} tamper regions. Action: ${r.risk.recommendedAction || "SECONDARY_INSPECTION"}.`,
+              body: `Risk score: ${Math.round(r.risk.score)}/100. Flagged ${r.tampering?.regions?.length || 0} tamper regions. Action: ${r.risk.recommendedAction || "SECONDARY_INSPECTION"}.`,
               kind: "high_risk",
             },
           })
@@ -837,7 +837,13 @@ export function ScreeningPage() {
           new CustomEvent("tg:new_alert", {
             detail: {
               title: `✓ Document Screened: Clearance Granted`,
-              body: `Multi-modal check passed with ${(r.risk.score * 100).toFixed(0)}% risk score. MRZ checksum verified.`,
+              body: `Multi-modal check passed with ${Math.round(r.risk.score)}/100 risk score.${
+                r.mrz?.applicability === "NOT_APPLICABLE"
+                  ? " Non-MRZ document profile validated."
+                  : r.mrz?.compositeValid
+                  ? " MRZ checksum verified."
+                  : ""
+              }`,
               kind: "review",
             },
           })

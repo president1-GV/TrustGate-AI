@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
+import { sanitizeMediaUrl, isOfflineOrAirGap } from "@/lib/db";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
 import type { BBox, TamperingRegion, FaceResult, OcrField, DocumentProvenance } from "@/ai/types";
 
@@ -531,9 +532,11 @@ export function DocumentViewer({
                 ? rectifiedImageUrl
                 : imageUrl;
             const displayUrl = rawUrl
-              ? rawUrl.startsWith("blob:") || rawUrl.startsWith("data:")
+              ? rawUrl.startsWith("blob:") || rawUrl.startsWith("data:") || rawUrl.startsWith("/specimens/")
                 ? rawUrl
-                : resolveSpecimenUrl(rawUrl)
+                : isOfflineOrAirGap()
+                ? resolveSpecimenUrl(rawUrl)
+                : sanitizeMediaUrl(rawUrl) ?? undefined
               : undefined;
 
             if (activeLayers.original && displayUrl) {

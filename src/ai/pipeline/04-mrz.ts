@@ -1,4 +1,5 @@
 import type { MrzResult, OcrResult, MrzChecksumValidation, FieldConflict } from "../types";
+import { getDocumentProfile } from "../profiles/documentProfiles";
 
 export function computeMrzCheckDigit(str: string): string {
   const weights = [7, 3, 1];
@@ -51,13 +52,32 @@ export async function parseMrz(
     ocr.fields.some((f) => f.fieldName === "ISSUING_AUTHORITY" && f.fieldValue?.includes("UIDAI")) ||
     ocr.fields.some((f) => f.fieldName === "DOCUMENT_NUMBER" && /\d{4}\s\d{4}\s\d{4}/.test(f.fieldValue || ""));
 
-  // Indian Aadhaar credentials are national smart cards that do not have an ICAO MRZ
-  if (isAadhaarDoc && !rawText.includes("P<") && !rawText.includes("I<IND")) {
+  const isPanDoc =
+    /Income\s+Tax\s+Department|Permanent\s+Account\s+Number|\b[A-Z]{5}\d{4}[A-Z]\b/i.test(rawText);
+  const isVoterIdDoc =
+    /Election\s+Commission\s+of\s+India|Elector'?s\s+Photo\s+Identity/i.test(rawText);
+  const isDrivingLicenceDoc =
+    /Driving\s+Licen[cs]e|Union\s+of\s+India\s+Transport|Transport\s+Department/i.test(rawText);
+
+  const nonMrzProfile = isAadhaarDoc
+    ? getDocumentProfile("aadhaar", "IND")
+    : isPanDoc
+    ? getDocumentProfile("pan", "IND")
+    : isVoterIdDoc
+    ? getDocumentProfile("voter_id", "IND")
+    : isDrivingLicenceDoc
+    ? getDocumentProfile("drivinglicense")
+    : null;
+
+  // Domestic non-MRZ smart cards/licences do not have an ICAO passport MRZ
+  if (nonMrzProfile && !nonMrzProfile.mrz.applicable && !rawText.includes("P<") && !rawText.includes("I<IND")) {
     return {
       present: false,
       applicability: "NOT_APPLICABLE",
       status: "NOT_APPLICABLE",
-      nonApplicableReason: "Aadhaar does not use an ICAO passport MRZ (Domestic Smart Card)",
+      nonApplicableReason:
+        nonMrzProfile.mrz.nonApplicableReason ||
+        "Credential profile does not use an ICAO passport MRZ",
       compositeValid: false,
       checkDigitsValid: false,
       rawLines: [],

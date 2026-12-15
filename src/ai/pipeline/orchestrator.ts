@@ -102,6 +102,9 @@ function statusForStep06(
   docDetect?: DocDetectResult,
   mrz?: MrzResult
 ): PipelineStatus {
+  if (t.verdict === "NOT_EVALUATED") {
+    return "NOT_EVALUATED";
+  }
   if (docDetect?.documentType === "unknown" && !mrz?.present) {
     return "WARNING";
   }
@@ -259,7 +262,7 @@ export function buildFindings(r: FullPipelineResult): Finding[] {
       evidence: expiryIssue.message,
     });
   }
-  if (r.tampering.severity === "NONE") {
+  if (r.tampering.severity === "NONE" && r.tampering.verdict !== "NOT_EVALUATED") {
     findings.push({
       id: nextId(),
       title: "Tampering: NONE",
@@ -660,11 +663,18 @@ export async function runPipeline(
   const tampering = await detectTampering(canvas, imageQuality);
   await ensureDelay(t5);
 
+  const isNotEvaluated = tampering.verdict === "NOT_EVALUATED";
   const isNonDocument = docDetect.documentType === "unknown" && !mrz.present;
   const mod6Status = statusForStep06(tampering, docDetect, mrz);
-  // Integrity score: 100% when 0% tampering detected; 0% if non-credential image
-  const integrityScore = isNonDocument ? 0 : Math.max(0, 100 - tampering.probability);
-  const mod6Msg = isNonDocument
+  // Integrity score: 100% when 0% tampering detected; undefined if not evaluated; 0% if non-credential image
+  const integrityScore = isNotEvaluated
+    ? undefined
+    : isNonDocument
+    ? 0
+    : Math.max(0, 100 - tampering.probability);
+  const mod6Msg = isNotEvaluated
+    ? "NOT EVALUATED — Forensic ELA unavailable on input dimensions"
+    : isNonDocument
     ? "UNVERIFIED — Non-credential image"
     : tampering.regions.length === 0
     ? "CLEAN — 0 tamper anomalies (ELA Optical)"

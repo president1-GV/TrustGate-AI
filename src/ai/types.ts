@@ -122,7 +122,7 @@ export interface TamperingResult {
   regions: TamperingRegion[];
   analysisScope?: string;
   limitations?: string[];
-  verdict?: "NO_ANOMALY_DETECTED" | "ANOMALIES_IDENTIFIED" | "INCONCLUSIVE_RESOLUTION";
+  verdict?: "NO_ANOMALY_DETECTED" | "ANOMALIES_IDENTIFIED" | "INCONCLUSIVE_RESOLUTION" | "NOT_EVALUATED";
 }
 
 export interface FaceResult {

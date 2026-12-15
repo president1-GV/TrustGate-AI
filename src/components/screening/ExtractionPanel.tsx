@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { cn, riskColor } from "@/lib/utils";
 import { Badge } from "@/components/ui/Badge";
+import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 import type {
   FullPipelineResult,
   MrzChecksumValidation,
@@ -54,7 +55,10 @@ export function ExtractionPanel({
   const detailedQuality = result.detailedQuality || result.imageQuality?.detailedQuality;
   const tampering = result.tampering;
   const risk = result.risk;
-  const docNum = ocr.fields.find((f) => f.fieldName === "DOCUMENT_NUMBER")?.fieldValue || mrz.documentNumber || "N/A";
+  const rawDocNum = ocr.fields.find((f) => f.fieldName === "DOCUMENT_NUMBER")?.fieldValue || mrz.documentNumber || "";
+  const docNum = rawDocNum
+    ? maskIdentifier("DOCUMENT_NUMBER", rawDocNum, result.docDetect.documentType)
+    : "N/A";
   const nationality = ocr.fields.find((f) => f.fieldName === "NATIONALITY")?.fieldValue || mrz.nationality || "N/A";
   const fullName = ocr.fields.find((f) => f.fieldName === "FULL_NAME" || f.fieldName === "NAME")?.fieldValue || (mrz.names ? [mrz.names.secondary, mrz.names.primary].filter(Boolean).join(" ") : "N/A");
   const dob = ocr.fields.find((f) => f.fieldName === "DATE_OF_BIRTH")?.fieldValue || mrz.dateOfBirth || "N/A";
@@ -225,7 +229,11 @@ export function ExtractionPanel({
                       return (
                         <tr key={i} className="hover:bg-slate-900/40">
                           <td className="py-2.5 px-3 font-bold text-slate-300">{f.fieldName}</td>
-                          <td className="py-2.5 px-3 text-white font-semibold">{f.fieldValue || "—"}</td>
+                          <td className="py-2.5 px-3 text-white font-semibold">
+                            {f.fieldValue
+                              ? maskIdentifier(f.fieldName, f.fieldValue, result.docDetect.documentType)
+                              : "—"}
+                          </td>
                           <td className="py-2.5 px-3">
                             <span className={cn(
                               "font-bold",
@@ -389,9 +397,17 @@ export function ExtractionPanel({
               </span>
               <Badge variant="default" className={cn(
                 "text-[10px] font-mono",
-                tampering.probability < 30 ? "bg-emerald-500/15 text-emerald-400" : tampering.probability < 60 ? "bg-amber-500/15 text-amber-400" : "bg-rose-500/15 text-rose-400"
+                tampering.verdict === "NOT_EVALUATED"
+                  ? "bg-slate-700/40 text-slate-300"
+                  : tampering.probability < 30
+                  ? "bg-emerald-500/15 text-emerald-400"
+                  : tampering.probability < 60
+                  ? "bg-amber-500/15 text-amber-400"
+                  : "bg-rose-500/15 text-rose-400"
               )}>
-                {tampering.severity} ({Math.round(tampering.probability)}%)
+                {tampering.verdict === "NOT_EVALUATED"
+                  ? "NOT EVALUATED"
+                  : `${tampering.severity} (${Math.round(tampering.probability)}%)`}
               </Badge>
             </div>
             {expandedSections.forensics ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
@@ -403,19 +419,21 @@ export function ExtractionPanel({
                 <div className="bg-slate-900/40 border border-slate-800 rounded-lg p-2.5">
                   <span className="text-[10px] uppercase font-mono text-slate-400 block">ELA Residual</span>
                   <span className="text-xs font-mono font-bold text-white mt-0.5 block">
-                    {tampering.probability < 30 ? "0.02 (CLEAN)" : `${(tampering.probability / 100).toFixed(2)} (ELEVATED)`}
+                    {tampering.verdict === "NOT_EVALUATED"
+                      ? "NOT EVALUATED"
+                      : `${(tampering.probability / 100).toFixed(2)} (${tampering.probability < 30 ? "LOW RESIDUAL" : "ELEVATED"})`}
                   </span>
                 </div>
                 <div className="bg-slate-900/40 border border-slate-800 rounded-lg p-2.5">
                   <span className="text-[10px] uppercase font-mono text-slate-400 block">Noise Variance</span>
                   <span className="text-xs font-mono font-bold text-white mt-0.5 block">
-                    {detailedQuality?.noise?.value !== undefined ? detailedQuality.noise.value.toFixed(1) : "3.4 (UNIFORM)"}
+                    {detailedQuality?.noise?.value !== undefined ? detailedQuality.noise.value.toFixed(1) : "UNAVAILABLE"}
                   </span>
                 </div>
                 <div className="bg-slate-900/40 border border-slate-800 rounded-lg p-2.5">
                   <span className="text-[10px] uppercase font-mono text-slate-400 block">Compression Artifacts</span>
                   <span className="text-xs font-mono font-bold text-white mt-0.5 block">
-                    {detailedQuality?.compression_artifacts?.score !== undefined ? `${detailedQuality.compression_artifacts.score}/100` : "92/100 (HIGH QUALITY)"}
+                    {detailedQuality?.compression_artifacts?.score !== undefined ? `${detailedQuality.compression_artifacts.score}/100` : "UNAVAILABLE"}
                   </span>
                 </div>
                 <div className="bg-slate-900/40 border border-slate-800 rounded-lg p-2.5">

@@ -67,6 +67,8 @@ import {
   updateCaseStatus,
   saveReport,
   fetchBlockchainAnchor,
+  isOfflineOrAirGap,
+  sanitizeMediaUrl,
   type CaseDetailBundle,
 } from "@/lib/db";
 import { useAuthStore } from "@/store/auth";
@@ -612,11 +614,11 @@ export function CaseDetailPage() {
     ? "PASSPORT"
     : (doc?.document_type ?? row?.document_type ?? "id").toUpperCase();
 
-  const activeSpecimenUrl = resolveSpecimenUrl(
-    secureDocUrl || doc?.storage_url || row?.storage_url || row?.image_url,
-    row?.case_code,
-    effectiveDocType
-  );
+  const rawEvidenceUrl = secureDocUrl || doc?.storage_url || row?.storage_url || row?.image_url;
+  const activeSpecimenUrl =
+    isOfflineOrAirGap() || Boolean(row?.is_demo)
+      ? resolveSpecimenUrl(rawEvidenceUrl, row?.case_code, effectiveDocType)
+      : secureDocUrl || sanitizeMediaUrl(rawEvidenceUrl) || "";
 
   // Authoritative Subject Full Legal Name (Computed directly without conditional React hooks)
   let mrzFullName: string | null = null;

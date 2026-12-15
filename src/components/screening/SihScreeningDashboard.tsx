@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  ExternalLink,
   Layers,
   X,
   Award,
@@ -2022,15 +2021,6 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
             <Award className="h-3.5 w-3.5 mr-1" />
             Competitor Matrix
           </Button>
-          <a
-            href="/trustgate-screening.html"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-signal-cyan/40 bg-signal-cyan/10 text-signal-cyan hover:bg-signal-cyan/20 transition-colors"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            Standalone Portal
-          </a>
           <Link
             to="/screening"
             className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:text-white transition-colors"

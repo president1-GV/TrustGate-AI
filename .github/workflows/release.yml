@@ -90,9 +90,8 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          INSFORGE_API_KEY: ${{ secrets.INSFORGE_API_KEY }}
         run: |
-          if [ -z "$VERCEL_TOKEN" ] && [ -z "$CLOUDFLARE_API_TOKEN" ] && [ -z "$INSFORGE_API_KEY" ]; then
+          if [ -z "$VERCEL_TOKEN" ] && [ -z "$CLOUDFLARE_API_TOKEN" ]; then
             echo "No authorized hosting deployment token configured in GitHub Environment 'production'. Artifact verified and staged for manual or token-configured release."
             echo "deploy_ready=false" >> "$GITHUB_OUTPUT"
           else

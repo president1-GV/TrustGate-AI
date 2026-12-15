@@ -3,6 +3,8 @@ import { parseMrz } from "@/ai/pipeline/04-mrz";
 import { validateCase } from "@/ai/pipeline/05-validation";
 import { identityConsistency } from "@/ai/pipeline/08-identity";
 import { computeRisk } from "@/ai/pipeline/09-risk";
+import { detectTampering } from "@/ai/pipeline/06-tampering";
+import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 import { detectCredential } from "@/lib/documentDetector";
 import type { OcrResult, FaceResult, TamperingResult, ImageQualityResult, DocDetectResult, FullPipelineResult } from "@/ai/types";
 
@@ -301,5 +303,39 @@ rey arene. JE 3a`;
     expect(detected.documentType).toBe("aadhaar");
     // Nominal is 1.586, corrected aspect 1.782 has deviation ~12.4%, NOT 64.6%
     expect(detected.aspectRatioDeviationPercent).toBeLessThan(20.0);
+  });
+
+  it("AADHAAR-09: Non-MRZ domestic Indian cards (PAN, Voter ID, Driving Licence) mark MRZ NOT_APPLICABLE", async () => {
+    const dummyCanvas = document.createElement("canvas");
+    for (const sampleText of [
+      "INCOME TAX DEPARTMENT INDIA\nPermanent Account Number\nABCDE1234F",
+      "ELECTION COMMISSION OF INDIA\nElector's Photo Identity Card",
+      "UNION OF INDIA DRIVING LICENCE\nTransport Department",
+    ]) {
+      const mrz = await parseMrz(
+        { provider: "tesseract.js", rawText: sampleText, overallConfidence: 0.9, fields: [] },
+        dummyCanvas
+      );
+      expect(mrz.applicability).toBe("NOT_APPLICABLE");
+      expect(mrz.status).toBe("NOT_APPLICABLE");
+    }
+    expect(maskIdentifier("DOCUMENT_NUMBER", "7208 5852 3813", "aadhaar")).toBe("XXXX XXXX 3813");
+  });
+
+  it("AADHAAR-10: Tampering detector returns NOT_EVALUATED (0 confidence) instead of clean PASS when ELA cannot run", async () => {
+    const tinyCanvas = document.createElement("canvas");
+    tinyCanvas.width = 4;
+    tinyCanvas.height = 4;
+    const result = await detectTampering(tinyCanvas, {
+      score: 10,
+      blur: 0,
+      brightness: 128,
+      contrast: 10,
+      resolutionScore: 5,
+      glare: 0,
+      grade: "POOR",
+    });
+    expect(result.verdict).toBe("NOT_EVALUATED");
+    expect(result.confidence).toBe(0);
   });
 });
