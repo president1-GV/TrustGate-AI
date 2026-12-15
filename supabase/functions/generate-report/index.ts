@@ -7,28 +7,36 @@ const STATIC_CORS_HEADERS = {
   Vary: "Origin",
 };
 
-function getCorsHeaders(req: Request): Record<string, string> {
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://trustgate-ai-ten.vercel.app",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+];
+
+function resolveCors(req: Request): { headers: Record<string, string>; originAllowed: boolean } {
   const configured = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const reqOrigin = req.headers.get("Origin") ?? "";
-  const allowOrigin =
-    configured.length === 0
-      ? "*"
-      : configured.includes(reqOrigin)
-      ? reqOrigin
-      : configured[0];
+  const allowList = configured.length > 0 ? configured : DEFAULT_ALLOWED_ORIGINS;
+  const reqOrigin = (req.headers.get("Origin") ?? "").trim();
+  if (!reqOrigin) {
+    return { headers: { ...STATIC_CORS_HEADERS }, originAllowed: true };
+  }
+  const originAllowed = allowList.includes(reqOrigin);
   return {
-    ...STATIC_CORS_HEADERS,
-    "Access-Control-Allow-Origin": allowOrigin,
+    headers: originAllowed
+      ? { ...STATIC_CORS_HEADERS, "Access-Control-Allow-Origin": reqOrigin }
+      : { ...STATIC_CORS_HEADERS },
+    originAllowed,
   };
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WRITE_ROLES = new Set(["officer", "supervisor", "admin"]);
 
-function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string> = { "Access-Control-Allow-Origin": "*", ...STATIC_CORS_HEADERS }): Response {
+function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string> = { ...STATIC_CORS_HEADERS }): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -39,8 +47,11 @@ function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, s
 }
 
 Deno.serve(async (req: Request) => {
-  const corsHeaders = getCorsHeaders(req);
+  const { headers: corsHeaders, originAllowed } = resolveCors(req);
   const respond = (body: unknown, status = 200) => jsonResponse(body, status, corsHeaders);
+  if (!originAllowed) {
+    return respond({ error: "Origin not allowed" }, 403);
+  }
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }

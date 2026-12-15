@@ -36,7 +36,7 @@ import {
 import { getCachedModelEvaluations } from "./benchmarkEngine";
 import { getUserScannedSpecimens, registerUserScannedSpecimen } from "./specimenResolver";
 
-function isOfflineOrAirGap(): boolean {
+export function isOfflineOrAirGap(): boolean {
   const offline = typeof navigator !== "undefined" && !navigator.onLine;
   let sim = false;
   try {

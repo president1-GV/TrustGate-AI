@@ -470,75 +470,90 @@ export interface OcrRunContext {
  * 1. Attempts high-accuracy Multi-Pass PaddleOCR 3.7.0 execution via local inference microservice.
  * 2. Gracefully falls back to browser-based Tesseract engine if microservice is offline.
  */
+const LOCAL_OCR_BASE = (import.meta.env?.VITE_MIDV_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+
+function shouldProbeLocalOcrService(): boolean {
+  const configuredUrl = String(import.meta.env?.VITE_MIDV_API_URL || "").trim();
+  if (configuredUrl) return true;
+  if (typeof window === "undefined") return false;
+  if (import.meta.env?.PROD && String(import.meta.env?.VITE_ENABLE_LOCAL_MIDV || "") !== "true") {
+    return false;
+  }
+  const host = window.location.hostname;
+  return host === "localhost" || host === "127.0.0.1";
+}
+
 export async function runOcr(
   canvas: HTMLCanvasElement,
   context?: OcrRunContext
 ): Promise<OcrResult & { passes?: any[]; conflicts?: any[]; ocrConflict?: boolean }> {
   const start = performance.now();
 
-  // 1. Attempt Official PaddleOCR 3.7.0 Microservice with Multi-Pass support
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+  // 1. Attempt Official PaddleOCR 3.7.0 Microservice when explicitly configured or running on localhost
+  if (shouldProbeLocalOcrService()) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
 
-    const payload: Record<string, any> = {
-      image_base64: canvas.toDataURL("image/jpeg", 0.95),
-      document_id: context?.documentId || `DOC-${Date.now()}`,
-      processing_run_id: context?.processingRunId || `RUN-${Date.now()}`,
-      image_hash: context?.imageHash || undefined,
-      capture_source: "OFFICER_CURRENT_DOCUMENT",
-      document_type_hint: context?.documentTypeHint
-    };
+      const payload: Record<string, any> = {
+        image_base64: canvas.toDataURL("image/jpeg", 0.95),
+        document_id: context?.documentId || `DOC-${Date.now()}`,
+        processing_run_id: context?.processingRunId || `RUN-${Date.now()}`,
+        image_hash: context?.imageHash || undefined,
+        capture_source: "OFFICER_CURRENT_DOCUMENT",
+        document_type_hint: context?.documentTypeHint
+      };
 
-    if (context?.enhancedCanvas) {
-      payload.enhanced_image_base64 = context.enhancedCanvas.toDataURL("image/jpeg", 0.95);
-    }
-    if (context?.rectifiedCanvas) {
-      payload.rectified_image_base64 = context.rectifiedCanvas.toDataURL("image/jpeg", 0.95);
-    }
-
-    const resp = await fetch("http://127.0.0.1:8000/api/v1/ocr", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-
-    if (resp.ok) {
-      const data = await resp.json();
-      const fields: OcrField[] = [];
-      const extracted = data.extracted_fields || {};
-
-      for (const [key, val] of Object.entries(extracted)) {
-        const item = val as { value?: string; confidence?: number };
-        if (item && item.value) {
-          fields.push({
-            fieldName: key.toUpperCase(),
-            fieldValue: item.value,
-            confidence: item.confidence ?? 0.95,
-            boundingBox: { x: 0, y: 0, w: 0, h: 0 },
-            source: "ocr",
-          });
-        }
+      if (context?.enhancedCanvas) {
+        payload.enhanced_image_base64 = context.enhancedCanvas.toDataURL("image/jpeg", 0.95);
+      }
+      if (context?.rectifiedCanvas) {
+        payload.rectified_image_base64 = context.rectifiedCanvas.toDataURL("image/jpeg", 0.95);
       }
 
-      const rawText = data.raw_text || data.text || "";
-      const enrichedFields = enrichOcrFields(fields, rawText, data.confidence_mean || data.confidence || 0.95);
-      const executionMs = performance.now() - start;
-      return {
-        provider: "PaddleOCR 3.7.0 (Multi-Pass)",
-        rawText,
-        overallConfidence: data.confidence_mean || data.confidence || (enrichedFields.length > 0 ? 0.95 : 0.0),
-        fields: enrichedFields,
-        executionMs,
-        passes: data.passes || [],
-        conflicts: data.conflicts || [],
-        ocrConflict: !!data.ocr_conflict,
-      };
+      const resp = await fetch(`${LOCAL_OCR_BASE}/api/v1/ocr`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      if (resp.ok) {
+        const data = await resp.json();
+        const fields: OcrField[] = [];
+        const extracted = data.extracted_fields || {};
+
+        for (const [key, val] of Object.entries(extracted)) {
+          const item = val as { value?: string; confidence?: number };
+          if (item && item.value) {
+            fields.push({
+              fieldName: key.toUpperCase(),
+              fieldValue: item.value,
+              confidence: item.confidence ?? 0.95,
+              boundingBox: { x: 0, y: 0, w: 0, h: 0 },
+              source: "ocr",
+            });
+          }
+        }
+
+        const rawText = data.raw_text || data.text || "";
+        const enrichedFields = enrichOcrFields(fields, rawText, data.confidence_mean || data.confidence || 0.95);
+        const executionMs = performance.now() - start;
+        return {
+          provider: "PaddleOCR 3.7.0 (Multi-Pass)",
+          rawText,
+          overallConfidence: data.confidence_mean || data.confidence || (enrichedFields.length > 0 ? 0.95 : 0.0),
+          fields: enrichedFields,
+          executionMs,
+          passes: data.passes || [],
+          conflicts: data.conflicts || [],
+          ocrConflict: !!data.ocr_conflict,
+        };
+      }
+    } catch (_paddleErr) {
+      // Microservice offline or unreachable, fall back to browser OCR
     }
-  } catch (_paddleErr) {
-    // Microservice offline or unreachable, fall back to browser OCR
   }
 
   // 2. Fallback: Browser Tesseract OCR

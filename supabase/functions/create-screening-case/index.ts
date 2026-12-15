@@ -7,21 +7,29 @@ const STATIC_CORS_HEADERS = {
   Vary: "Origin",
 };
 
-function getCorsHeaders(req: Request): Record<string, string> {
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://trustgate-ai-ten.vercel.app",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+];
+
+function resolveCors(req: Request): { headers: Record<string, string>; originAllowed: boolean } {
   const configured = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const reqOrigin = req.headers.get("Origin") ?? "";
-  const allowOrigin =
-    configured.length === 0
-      ? "*"
-      : configured.includes(reqOrigin)
-      ? reqOrigin
-      : configured[0];
+  const allowList = configured.length > 0 ? configured : DEFAULT_ALLOWED_ORIGINS;
+  const reqOrigin = (req.headers.get("Origin") ?? "").trim();
+  if (!reqOrigin) {
+    return { headers: { ...STATIC_CORS_HEADERS }, originAllowed: true };
+  }
+  const originAllowed = allowList.includes(reqOrigin);
   return {
-    ...STATIC_CORS_HEADERS,
-    "Access-Control-Allow-Origin": allowOrigin,
+    headers: originAllowed
+      ? { ...STATIC_CORS_HEADERS, "Access-Control-Allow-Origin": reqOrigin }
+      : { ...STATIC_CORS_HEADERS },
+    originAllowed,
   };
 }
 
@@ -31,7 +39,7 @@ const WRITE_ROLES = new Set(["officer", "supervisor", "admin"]);
 const ALLOWED_UPLOAD_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
-function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string> = { "Access-Control-Allow-Origin": "*", ...STATIC_CORS_HEADERS }): Response {
+function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string> = { ...STATIC_CORS_HEADERS }): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -48,8 +56,11 @@ function clampScore(value: unknown, fallback = 50): number {
 }
 
 Deno.serve(async (req: Request) => {
-  const corsHeaders = getCorsHeaders(req);
+  const { headers: corsHeaders, originAllowed } = resolveCors(req);
   const respond = (body: unknown, status = 200) => jsonResponse(body, status, corsHeaders);
+  if (!originAllowed) {
+    return respond({ error: "Origin not allowed" }, 403);
+  }
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -536,6 +547,55 @@ Deno.serve(async (req: Request) => {
         },
       },
     ]);
+
+    // Persist live operational alert into notifications & security_events
+    try {
+      const tamperingRegions = Array.isArray(result.tampering?.regions) ? result.tampering.regions : [];
+      const isHighAlert = riskLevel === "HIGH" || tamperingRegions.length > 0;
+      const notifKind = isHighAlert ? "high_risk" : "review";
+      const notifTitle = isHighAlert
+        ? `${riskLevel} Risk Document Screened (${caseCode})`
+        : `Screening Completed (${caseCode})`;
+      const notifBody = isHighAlert
+        ? `Document ${effectiveDocType} scored ${riskScore}/100 (${riskLevel}) with ${tamperingRegions.length} anomaly region(s).`
+        : `Document ${effectiveDocType} persisted (${riskScore}/100 ${riskLevel}) for review.`;
+
+      const recipientSet = new Set<string>([caller.id]);
+      if (isHighAlert) {
+        const { data: supervisors } = await supabaseAdmin
+          .from("user_roles")
+          .select("user_id, roles!inner(name)")
+          .in("roles.name", ["supervisor", "admin"]);
+        if (Array.isArray(supervisors)) {
+          for (const row of supervisors as Array<{ user_id?: string | null }>) {
+            if (row?.user_id) recipientSet.add(row.user_id);
+          }
+        }
+      }
+
+      const notifRows = Array.from(recipientSet).map((uid) => ({
+        user_id: uid,
+        title: notifTitle,
+        body: notifBody,
+        kind: notifKind,
+        case_id: caseId,
+      }));
+      await supabaseAdmin.from("notifications").insert(notifRows);
+
+      if (isHighAlert) {
+        await supabaseAdmin.from("security_events").insert([
+          {
+            actor_id: caller.id,
+            event_type: "screening.high_risk_detected",
+            severity: riskLevel === "HIGH" ? "HIGH" : "MEDIUM",
+            message: notifBody,
+            metadata: { caseId, caseCode, riskScore, riskLevel, documentType: effectiveDocType },
+          },
+        ]);
+      }
+    } catch (obsErr) {
+      console.warn("[create-screening-case] Notification/security_events note:", obsErr);
+    }
 
     const now = new Date().toISOString();
     const reportPayload = {

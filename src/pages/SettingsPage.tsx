@@ -133,12 +133,14 @@ export function SettingsPage() {
   const [pwdSaving, setPwdSaving] = React.useState(false);
   const [pwdMsg, setPwdMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
 
-  // Notification toggles
+  // Notification toggles & state
   const [notifHighRisk, setNotifHighRisk] = React.useState(true);
   const [notifScreeningComplete, setNotifScreeningComplete] = React.useState(true);
   const [notifReviewRequired, setNotifReviewRequired] = React.useState(true);
   const [notifSystemAlert, setNotifSystemAlert] = React.useState(false);
   const [notifModelAlert, setNotifModelAlert] = React.useState(false);
+  const [notifSaving, setNotifSaving] = React.useState(false);
+  const [notifSavedMsg, setNotifSavedMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
 
   // Retention settings
   const [retentionDays, setRetentionDays] = React.useState(() => {
@@ -152,7 +154,7 @@ export function SettingsPage() {
   });
   const [retentionSaving, setRetentionSaving] = React.useState(false);
   const [retentionSweeping, setRetentionSweeping] = React.useState(false);
-  const [retentionSavedMsg, setRetentionSavedMsg] = React.useState<string | null>(null);
+  const [retentionSavedMsg, setRetentionSavedMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
   const [sweepResult, setSweepResult] = React.useState<{ ok: boolean; text: string } | null>(null);
 
   // Audit Settings toggles
@@ -169,7 +171,7 @@ export function SettingsPage() {
     return localStorage.getItem("tg_verbose_pipeline_logging") === "true";
   });
   const [auditSaving, setAuditSaving] = React.useState(false);
-  const [auditSavedMsg, setAuditSavedMsg] = React.useState<string | null>(null);
+  const [auditSavedMsg, setAuditSavedMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
 
   // AI settings
   const [riskThresholdMed, setRiskThresholdMed] = React.useState("30");
@@ -177,90 +179,102 @@ export function SettingsPage() {
   const [faceSimilarityThreshold, setFaceSimilarityThreshold] = React.useState("70");
   const [tamperingThreshold, setTamperingThreshold] = React.useState("30");
   const [demoModeDefault, setDemoModeDefault] = React.useState(false);
+  const [aiSaving, setAiSaving] = React.useState(false);
+  const [aiSavedMsg, setAiSavedMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
 
   // Session timeout state (governed by Supervisor / Admin)
   const [sessionTimeoutMins, setSessionTimeoutMins] = React.useState(() => {
     return localStorage.getItem("tg_session_timeout_mins") || "30";
   });
   const [sessionSaving, setSessionSaving] = React.useState(false);
-  const [sessionSavedMsg, setSessionSavedMsg] = React.useState<string | null>(null);
+  const [sessionSavedMsg, setSessionSavedMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
 
   const canManageSession = user?.role === "admin" || user?.role === "supervisor";
+  const isAdminUser = user?.role === "admin";
+  const isOfflineOrSandbox =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
 
   React.useEffect(() => {
-    const isOfflineOrSandbox =
-      (typeof navigator !== "undefined" && !navigator.onLine) ||
-      (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
-    if (isOfflineOrSandbox) {
-      return;
-    }
+    if (isOfflineOrSandbox) return;
 
-    Promise.resolve(
-      supabase
-        .from("settings")
-        .select("value")
-        .eq("key", "session_timeout_mins")
-        .maybeSingle()
-    )
-      .then((res: any) => {
-        const data = res?.data;
-        if (data && typeof data.value !== "undefined") {
-          const v = String(data.value);
+    (async () => {
+      try {
+        const res: any = await supabase.from("settings").select("key, value");
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        const map = new Map<string, any>(rows.map((r: any) => [r.key, r.value]));
+
+        if (map.has("session_timeout_mins")) {
+          const v = String(map.get("session_timeout_mins"));
           setSessionTimeoutMins(v);
           localStorage.setItem("tg_session_timeout_mins", v);
         }
-      })
-      .catch(() => {});
 
-    // Fetch persisted retention policy
-    Promise.resolve(
-      supabase
-        .from("settings")
-        .select("value")
-        .eq("key", "retention_policy")
-        .maybeSingle()
-    )
-      .then((res: any) => {
-        const val = res?.data?.value;
-        if (val && typeof val === "object") {
-          if (typeof val.retention_days === "number") {
-            setRetentionDays(String(val.retention_days));
-            localStorage.setItem("tg_retention_days", String(val.retention_days));
+        const retVal = map.get("retention_policy");
+        if (retVal && typeof retVal === "object") {
+          if (typeof retVal.retention_days === "number") {
+            setRetentionDays(String(retVal.retention_days));
+            localStorage.setItem("tg_retention_days", String(retVal.retention_days));
           }
-          if (typeof val.auto_delete_expired === "boolean") {
-            setAutoDeleteExpired(val.auto_delete_expired);
-            localStorage.setItem("tg_retention_auto_delete", String(val.auto_delete_expired));
+          if (typeof retVal.auto_delete_expired === "boolean") {
+            setAutoDeleteExpired(retVal.auto_delete_expired);
+            localStorage.setItem("tg_retention_auto_delete", String(retVal.auto_delete_expired));
           }
-          if (typeof val.retain_demo_cases === "boolean") {
-            setRetainDemoCases(val.retain_demo_cases);
-            localStorage.setItem("tg_retention_retain_demo", String(val.retain_demo_cases));
+          if (typeof retVal.retain_demo_cases === "boolean") {
+            setRetainDemoCases(retVal.retain_demo_cases);
+            localStorage.setItem("tg_retention_retain_demo", String(retVal.retain_demo_cases));
+          }
+        } else if (map.has("retention_days")) {
+          const d = String(map.get("retention_days"));
+          setRetentionDays(d);
+          localStorage.setItem("tg_retention_days", d);
+        }
+
+        const audVal = map.get("audit_settings");
+        if (audVal && typeof audVal === "object") {
+          if (typeof audVal.log_ai_overrides === "boolean") setLogAiOverrides(audVal.log_ai_overrides);
+          if (typeof audVal.log_report_gen === "boolean") setLogReportGen(audVal.log_report_gen);
+          if (typeof audVal.log_auth_events === "boolean") setLogAuthEvents(audVal.log_auth_events);
+          if (typeof audVal.verbose_pipeline_logging === "boolean") {
+            setVerbosePipelineLogging(audVal.verbose_pipeline_logging);
+            localStorage.setItem("tg_verbose_pipeline_logging", String(audVal.verbose_pipeline_logging));
           }
         }
-      })
-      .catch(() => {});
 
-    // Fetch persisted audit settings
-    Promise.resolve(
-      supabase
-        .from("settings")
-        .select("value")
-        .eq("key", "audit_settings")
-        .maybeSingle()
-    )
-      .then((res: any) => {
-        const val = res?.data?.value;
-        if (val && typeof val === "object") {
-          if (typeof val.log_ai_overrides === "boolean") setLogAiOverrides(val.log_ai_overrides);
-          if (typeof val.log_report_gen === "boolean") setLogReportGen(val.log_report_gen);
-          if (typeof val.log_auth_events === "boolean") setLogAuthEvents(val.log_auth_events);
-          if (typeof val.verbose_pipeline_logging === "boolean") {
-            setVerbosePipelineLogging(val.verbose_pipeline_logging);
-            localStorage.setItem("tg_verbose_pipeline_logging", String(val.verbose_pipeline_logging));
-          }
+        if (map.has("medium_risk_threshold")) setRiskThresholdMed(String(map.get("medium_risk_threshold")));
+        if (map.has("high_risk_threshold")) setRiskThresholdHigh(String(map.get("high_risk_threshold")));
+        if (map.has("face_similarity_threshold")) setFaceSimilarityThreshold(String(map.get("face_similarity_threshold")));
+        if (map.has("tampering_threshold")) setTamperingThreshold(String(map.get("tampering_threshold")));
+        if (map.has("default_demo_mode")) setDemoModeDefault(Boolean(map.get("default_demo_mode")));
+
+        const notifVal = map.get("notification_preferences");
+        if (notifVal && typeof notifVal === "object") {
+          if (typeof notifVal.high_risk === "boolean") setNotifHighRisk(notifVal.high_risk);
+          if (typeof notifVal.screening_complete === "boolean") setNotifScreeningComplete(notifVal.screening_complete);
+          if (typeof notifVal.review_required === "boolean") setNotifReviewRequired(notifVal.review_required);
+          if (typeof notifVal.system_alert === "boolean") setNotifSystemAlert(notifVal.system_alert);
+          if (typeof notifVal.model_alert === "boolean") setNotifModelAlert(notifVal.model_alert);
         }
-      })
-      .catch(() => {});
-  }, []);
+      } catch {
+        // Non-blocking fallback when settings query is unavailable
+      }
+    })();
+  }, [isOfflineOrSandbox]);
+
+  const upsertSettingsRows = async (rows: Array<{ key: string; value: unknown }>) => {
+    const actorId = user?.id && /^[0-9a-f-]{36}$/i.test(user.id) ? user.id : null;
+    const payload = rows.map((r) => ({
+      key: r.key,
+      value: r.value,
+      ...(actorId ? { updated_by: actorId } : {}),
+    }));
+    const res = await supabase
+      .from("settings")
+      .upsert(payload as any, { onConflict: "key" });
+    if (res?.error) {
+      throw new Error(res.error.message || "Permission denied while persisting setting to Supabase");
+    }
+  };
 
   const handleSaveSessionTimeout = async () => {
     if (!canManageSession) return;
@@ -268,25 +282,45 @@ export function SettingsPage() {
     setSessionSavedMsg(null);
     try {
       const mins = parseInt(sessionTimeoutMins, 10);
+      if (!isOfflineOrSandbox) {
+        await upsertSettingsRows([{ key: "session_timeout_mins", value: mins }]);
+      }
       localStorage.setItem("tg_session_timeout_mins", String(mins));
       window.dispatchEvent(new CustomEvent("tg:session_timeout_changed", { detail: mins }));
-      await supabase
-        .from("settings")
-        .upsert({ key: "session_timeout_mins", value: mins } as any, { onConflict: "key" });
-      setSessionSavedMsg(`Session inactivity timeout saved (${mins === 0 ? "Disabled" : mins + " mins"}).`);
-      setTimeout(() => setSessionSavedMsg(null), 3000);
-    } catch {
-      setSessionSavedMsg("Session timeout saved locally.");
-      setTimeout(() => setSessionSavedMsg(null), 3000);
+      setSessionSavedMsg({
+        ok: true,
+        text: `Session inactivity timeout saved to database (${mins === 0 ? "Disabled" : mins + " mins"}).`,
+      });
+      setTimeout(() => setSessionSavedMsg(null), 3500);
+    } catch (err: any) {
+      setSessionSavedMsg({ ok: false, text: err?.message || "Failed to save session timeout." });
     } finally {
       setSessionSaving(false);
     }
   };
 
   const handleSaveAuditSettings = async () => {
+    if (!canManageSession) {
+      setAuditSavedMsg({ ok: false, text: "Authorization denied: Supervisor or Administrator role required." });
+      return;
+    }
     setAuditSaving(true);
     setAuditSavedMsg(null);
     try {
+      if (!isOfflineOrSandbox) {
+        await upsertSettingsRows([
+          {
+            key: "audit_settings",
+            value: {
+              log_ai_overrides: logAiOverrides,
+              log_report_gen: logReportGen,
+              log_auth_events: logAuthEvents,
+              verbose_pipeline_logging: verbosePipelineLogging,
+            },
+          },
+        ]);
+      }
+
       localStorage.setItem("tg_audit_log_ai_overrides", String(logAiOverrides));
       localStorage.setItem("tg_audit_log_report_gen", String(logReportGen));
       localStorage.setItem("tg_audit_log_auth_events", String(logAuthEvents));
@@ -296,37 +330,43 @@ export function SettingsPage() {
         new CustomEvent("tg:verbose_logging_changed", { detail: verbosePipelineLogging })
       );
 
-      try {
-        await supabase.from("settings").upsert({
-          key: "audit_settings",
-          value: {
-            log_ai_overrides: logAiOverrides,
-            log_report_gen: logReportGen,
-            log_auth_events: logAuthEvents,
-            verbose_pipeline_logging: verbosePipelineLogging,
-          },
-        } as any, { onConflict: "key" });
-      } catch {
-        // Safe local persistence fallback
-      }
-
       setSavedSection("audit");
-      setAuditSavedMsg("Audit trail depth and verbose pipeline logging preferences saved.");
+      setAuditSavedMsg({ ok: true, text: "Audit trail preferences persisted to Supabase settings." });
       setTimeout(() => {
         setSavedSection(null);
         setAuditSavedMsg(null);
       }, 3500);
+    } catch (err: any) {
+      setAuditSavedMsg({ ok: false, text: err?.message || "Failed to save audit settings." });
     } finally {
       setAuditSaving(false);
     }
   };
 
   const handleSaveRetention = async () => {
+    if (!canManageSession) {
+      setRetentionSavedMsg({ ok: false, text: "Authorization denied: Supervisor or Administrator role required." });
+      return;
+    }
     setRetentionSaving(true);
     setRetentionSavedMsg(null);
     setSweepResult(null);
     try {
-      const days = parseInt(retentionDays, 10) || 90;
+      const days = Math.max(1, Math.min(3650, parseInt(retentionDays, 10) || 90));
+      if (!isOfflineOrSandbox) {
+        await upsertSettingsRows([
+          { key: "retention_days", value: days },
+          {
+            key: "retention_policy",
+            value: {
+              retention_days: days,
+              auto_delete_expired: autoDeleteExpired,
+              retain_demo_cases: retainDemoCases,
+            },
+          },
+        ]);
+      }
+
       localStorage.setItem("tg_retention_days", String(days));
       localStorage.setItem("tg_retention_auto_delete", String(autoDeleteExpired));
       localStorage.setItem("tg_retention_retain_demo", String(retainDemoCases));
@@ -337,36 +377,101 @@ export function SettingsPage() {
         })
       );
 
-      try {
-        await Promise.all([
-          supabase.from("settings").upsert({ key: "retention_days", value: days } as any, { onConflict: "key" }),
-          supabase.from("settings").upsert({
-            key: "retention_policy",
-            value: {
-              retention_days: days,
-              auto_delete_expired: autoDeleteExpired,
-              retain_demo_cases: retainDemoCases,
-            },
-          } as any, { onConflict: "key" }),
-        ]);
-      } catch (err) {
-        console.warn("[TrustGate] Saved retention policy to local storage:", err);
-      }
-
       setSavedSection("retention");
-      setRetentionSavedMsg(
-        `Data retention policy saved (${days} days, auto-delete ${autoDeleteExpired ? "enabled" : "disabled"}).`
-      );
+      setRetentionSavedMsg({
+        ok: true,
+        text: `Data retention policy saved to Supabase (${days} days, auto-delete ${autoDeleteExpired ? "enabled" : "disabled"}).`,
+      });
       setTimeout(() => {
         setSavedSection(null);
         setRetentionSavedMsg(null);
       }, 3500);
+    } catch (err: any) {
+      setRetentionSavedMsg({ ok: false, text: err?.message || "Failed to save retention policy." });
     } finally {
       setRetentionSaving(false);
     }
   };
 
+  const handleSaveNotifications = async () => {
+    if (!canManageSession) {
+      setNotifSavedMsg({ ok: false, text: "Authorization denied: Supervisor or Administrator role required." });
+      return;
+    }
+    setNotifSaving(true);
+    setNotifSavedMsg(null);
+    try {
+      if (!isOfflineOrSandbox) {
+        await upsertSettingsRows([
+          {
+            key: "notification_preferences",
+            value: {
+              high_risk: notifHighRisk,
+              screening_complete: notifScreeningComplete,
+              review_required: notifReviewRequired,
+              system_alert: notifSystemAlert,
+              model_alert: notifModelAlert,
+            },
+          },
+        ]);
+      }
+      setSavedSection("notifications");
+      setNotifSavedMsg({ ok: true, text: "Platform notification rules persisted to Supabase settings." });
+      setTimeout(() => {
+        setSavedSection(null);
+        setNotifSavedMsg(null);
+      }, 3500);
+    } catch (err: any) {
+      setNotifSavedMsg({ ok: false, text: err?.message || "Failed to persist notification rules." });
+    } finally {
+      setNotifSaving(false);
+    }
+  };
+
+  const handleSaveAiConfig = async () => {
+    if (!canManageSession) {
+      setAiSavedMsg({ ok: false, text: "Authorization denied: Supervisor or Administrator role required." });
+      return;
+    }
+    setAiSaving(true);
+    setAiSavedMsg(null);
+    try {
+      const clamp0100 = (val: string, fallback: number) => {
+        const n = Number(val);
+        return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : fallback;
+      };
+      const med = clamp0100(riskThresholdMed, 30);
+      const high = clamp0100(riskThresholdHigh, 70);
+      const faceSim = clamp0100(faceSimilarityThreshold, 70);
+      const tamp = clamp0100(tamperingThreshold, 30);
+
+      if (!isOfflineOrSandbox) {
+        await upsertSettingsRows([
+          { key: "medium_risk_threshold", value: med },
+          { key: "high_risk_threshold", value: high },
+          { key: "face_similarity_threshold", value: faceSim },
+          { key: "tampering_threshold", value: tamp },
+          { key: "default_demo_mode", value: Boolean(demoModeDefault) },
+        ]);
+      }
+      setSavedSection("ai");
+      setAiSavedMsg({ ok: true, text: "TrustFusion threshold configuration persisted to Supabase settings." });
+      setTimeout(() => {
+        setSavedSection(null);
+        setAiSavedMsg(null);
+      }, 3500);
+    } catch (err: any) {
+      setAiSavedMsg({ ok: false, text: err?.message || "Failed to save AI configuration." });
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
   const handleExecuteRetentionSweep = async () => {
+    if (!isAdminUser) {
+      setSweepResult({ ok: false, text: "Authorization denied: Executing record purge sweeps requires Administrator role." });
+      return;
+    }
     setRetentionSweeping(true);
     setSweepResult(null);
     try {
@@ -377,8 +482,7 @@ export function SettingsPage() {
 
       let purgedCount = 0;
 
-      // 1. Check remote database
-      try {
+      if (!isOfflineOrSandbox) {
         let q = supabase
           .from("cases")
           .select("id,case_code,created_at,is_demo")
@@ -389,37 +493,31 @@ export function SettingsPage() {
         }
 
         const res = await q;
+        if (res.error) throw res.error;
         const expiredCases = res?.data ?? [];
 
         if (expiredCases.length > 0 && autoDeleteExpired) {
           for (const c of expiredCases) {
-            await supabase.from("cases").delete().eq("id", c.id);
+            const delRes = await supabase.from("cases").delete().eq("id", c.id);
+            if (delRes.error) {
+              throw new Error(delRes.error.message || `Failed purging case ${c.case_code}`);
+            }
             purgedCount++;
           }
         }
-      } catch (err) {
-        console.warn("[TrustGate] Remote retention sweep query:", err);
-      }
-
-      // 2. Also check local offline database
-      try {
+      } else {
         const offlineSweep = await sweepExpiredCasesOffline({
           days,
           retainDemo: retainDemoCases,
           autoDelete: autoDeleteExpired,
         });
-        if (offlineSweep.purged > purgedCount) {
-          purgedCount = offlineSweep.purged;
-        }
-      } catch {
-        // Safe offline sweep fallback
+        purgedCount = offlineSweep.purged;
       }
 
-      // 3. Log to audit log
-      try {
+      if (!isOfflineOrSandbox && user?.id && /^[0-9a-f-]{36}$/i.test(user.id)) {
         await supabase.from("audit_logs").insert([
           {
-            actor_id: user?.id,
+            actor_id: user.id,
             action: "RETENTION_SWEEP_EXECUTED",
             event_type: "system.retention_cleanup",
             result: "SUCCESS",
@@ -431,14 +529,12 @@ export function SettingsPage() {
             },
           },
         ]);
-      } catch {
-        // Safe audit log fallback
       }
 
       if (purgedCount > 0) {
         setSweepResult({
           ok: true,
-          text: `Auto-delete retention sweep completed: Successfully purged ${purgedCount} expired record(s) older than ${days} days.`,
+          text: `Auto-delete retention sweep completed: Purged ${purgedCount} expired record(s) older than ${days} days.`,
         });
       } else {
         setSweepResult({
@@ -503,23 +599,22 @@ export function SettingsPage() {
       const trimmedTeam = team.trim();
 
       // Persist to Supabase database profiles table
-      if (user.id && /^[0-9a-f-]{36}$/i.test(user.id)) {
-        try {
-          await supabase
-            .from("profiles")
-            .update({
-              display_name: trimmedName,
-              badge_id: trimmedBadge || null,
-              station: trimmedStation || null,
-              team: trimmedTeam || null,
-            })
-            .eq("id", user.id);
-        } catch (dbErr) {
-          console.warn("Could not update remote profile, falling back to local session:", dbErr);
+      if (user.id && /^[0-9a-f-]{36}$/i.test(user.id) && !isOfflineOrSandbox) {
+        const { error: profErr } = await supabase
+          .from("profiles")
+          .update({
+            display_name: trimmedName,
+            badge_id: trimmedBadge || null,
+            station: trimmedStation || null,
+            team: trimmedTeam || null,
+          })
+          .eq("id", user.id);
+        if (profErr) {
+          throw new Error(profErr.message || "Failed to update profile in Supabase");
         }
       }
 
-      // Update active session in Zustand auth store and localStorage
+      // Update active display metadata without modifying role
       const updatedUser = {
         ...user,
         name: trimmedName,
@@ -529,29 +624,20 @@ export function SettingsPage() {
         team: trimmedTeam || undefined,
       };
       useAuthStore.getState().setSession(updatedUser);
-      try {
-        localStorage.setItem("tg_authenticated_session", JSON.stringify(updatedUser));
-      } catch {}
 
       setSavedSection("profile");
-      setProfileSavedMsg("Officer profile updated successfully.");
+      setProfileSavedMsg("Officer profile updated in Supabase.");
       setTimeout(() => {
         setSavedSection(null);
         setProfileSavedMsg(null);
       }, 3000);
     } catch (err: any) {
       console.error("Failed to save profile:", err);
+      setProfileSavedMsg(err?.message || "Profile save failed.");
     } finally {
       setProfileSaving(false);
     }
   };
-
-  function handleSave(sec: SectionId) {
-    // Each section persists to Supabase profiles/settings table.
-    // For the prototype, we show a success toast.
-    setSavedSection(sec);
-    setTimeout(() => setSavedSection(null), 2000);
-  }
 
   return (
     <div className="space-y-6">
@@ -772,9 +858,16 @@ export function SettingsPage() {
                   </div>
 
                   {sessionSavedMsg && (
-                    <div className="rounded-lg border border-risk-low/40 bg-risk-low/5 px-4 py-2.5 text-xs text-risk-low flex items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4" />
-                      {sessionSavedMsg}
+                    <div
+                      className={cn(
+                        "rounded-lg border px-4 py-2.5 text-xs flex items-center gap-2",
+                        sessionSavedMsg.ok
+                          ? "border-risk-low/40 bg-risk-low/5 text-risk-low"
+                          : "border-risk-high/40 bg-risk-high/10 text-risk-high"
+                      )}
+                    >
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      {sessionSavedMsg.text}
                     </div>
                   )}
 
@@ -889,16 +982,32 @@ export function SettingsPage() {
                   label="AI Model Alerts"
                   description="Alerts when model confidence drops below configured thresholds."
                 />
-                <div className="mt-4">
+                <div className="mt-4 space-y-3">
+                  {notifSavedMsg && (
+                    <div
+                      className={cn(
+                        "rounded-lg border px-4 py-2.5 text-xs flex items-center gap-2",
+                        notifSavedMsg.ok
+                          ? "border-risk-low/40 bg-risk-low/5 text-risk-low"
+                          : "border-risk-high/40 bg-risk-high/10 text-risk-high"
+                      )}
+                    >
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      {notifSavedMsg.text}
+                    </div>
+                  )}
                   <Button
                     variant="primary"
                     size="sm"
-                    onClick={() => handleSave("notifications")}
+                    disabled={!canManageSession || notifSaving}
+                    onClick={handleSaveNotifications}
                   >
-                    {savedSection === "notifications" ? (
+                    {notifSaving ? (
+                      <><Loader2 className="h-4 w-4 animate-spin" /> Saving…</>
+                    ) : savedSection === "notifications" ? (
                       <><CheckCircle2 className="h-4 w-4" /> Saved</>
                     ) : (
-                      <><Save className="h-4 w-4" /> Save Preferences</>
+                      <><Save className="h-4 w-4" /> {canManageSession ? "Save Preferences" : "Supervisor / Admin Only"}</>
                     )}
                   </Button>
                 </div>
@@ -939,9 +1048,16 @@ export function SettingsPage() {
                 </div>
 
                 {retentionSavedMsg && (
-                  <div className="rounded-lg border border-risk-low/40 bg-risk-low/5 px-4 py-2.5 text-xs text-risk-low flex items-center gap-2">
+                  <div
+                    className={cn(
+                      "rounded-lg border px-4 py-2.5 text-xs flex items-center gap-2",
+                      retentionSavedMsg.ok
+                        ? "border-risk-low/40 bg-risk-low/5 text-risk-low"
+                        : "border-risk-high/40 bg-risk-high/10 text-risk-high"
+                    )}
+                  >
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    {retentionSavedMsg}
+                    {retentionSavedMsg.text}
                   </div>
                 )}
 
@@ -997,7 +1113,7 @@ export function SettingsPage() {
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={retentionSaving || retentionSweeping}
+                    disabled={!canManageSession || retentionSaving || retentionSweeping}
                     onClick={handleSaveRetention}
                   >
                     {retentionSaving ? (
@@ -1010,7 +1126,7 @@ export function SettingsPage() {
                       </>
                     ) : (
                       <>
-                        <Save className="h-4 w-4 mr-1.5" /> Save Retention Policy
+                        <Save className="h-4 w-4 mr-1.5" /> {canManageSession ? "Save Retention Policy" : "Supervisor / Admin Only"}
                       </>
                     )}
                   </Button>
@@ -1018,9 +1134,9 @@ export function SettingsPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={retentionSaving || retentionSweeping}
+                    disabled={!isAdminUser || retentionSaving || retentionSweeping}
                     onClick={handleExecuteRetentionSweep}
-                    className="border-rose-500/40 hover:bg-rose-500/10 text-rose-300 hover:text-rose-200"
+                    className="border-rose-500/40 hover:bg-rose-500/10 text-rose-300 hover:text-rose-200 disabled:opacity-50"
                   >
                     {retentionSweeping ? (
                       <>
@@ -1028,7 +1144,7 @@ export function SettingsPage() {
                       </>
                     ) : (
                       <>
-                        <Trash2 className="h-4 w-4 mr-1.5 text-rose-400" /> Run Auto-Delete Sweep Now
+                        <Trash2 className="h-4 w-4 mr-1.5 text-rose-400" /> {isAdminUser ? "Run Auto-Delete Sweep Now" : "Admin Only Sweep"}
                       </>
                     )}
                   </Button>
@@ -1107,15 +1223,31 @@ export function SettingsPage() {
                   label="Default to Demo Mode"
                   description="New screenings will default to demo mode until manually switched."
                 />
+                {aiSavedMsg && (
+                  <div
+                    className={cn(
+                      "rounded-lg border px-4 py-2.5 text-xs flex items-center gap-2",
+                      aiSavedMsg.ok
+                        ? "border-risk-low/40 bg-risk-low/5 text-risk-low"
+                        : "border-risk-high/40 bg-risk-high/10 text-risk-high"
+                    )}
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    {aiSavedMsg.text}
+                  </div>
+                )}
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => handleSave("ai")}
+                  disabled={!canManageSession || aiSaving}
+                  onClick={handleSaveAiConfig}
                 >
-                  {savedSection === "ai" ? (
+                  {aiSaving ? (
+                    <><Loader2 className="h-4 w-4 animate-spin" /> Saving…</>
+                  ) : savedSection === "ai" ? (
                     <><CheckCircle2 className="h-4 w-4" /> Saved</>
                   ) : (
-                    <><Save className="h-4 w-4" /> Save AI Config</>
+                    <><Save className="h-4 w-4" /> {canManageSession ? "Save AI Config" : "Supervisor / Admin Only"}</>
                   )}
                 </Button>
               </CardContent>
@@ -1253,9 +1385,16 @@ export function SettingsPage() {
                 </div>
 
                 {auditSavedMsg && (
-                  <div className="rounded-lg border border-risk-low/40 bg-risk-low/5 px-4 py-2.5 text-xs text-risk-low flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4" />
-                    {auditSavedMsg}
+                  <div
+                    className={cn(
+                      "rounded-lg border px-4 py-2.5 text-xs flex items-center gap-2",
+                      auditSavedMsg.ok
+                        ? "border-risk-low/40 bg-risk-low/5 text-risk-low"
+                        : "border-risk-high/40 bg-risk-high/10 text-risk-high"
+                    )}
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    {auditSavedMsg.text}
                   </div>
                 )}
 
@@ -1303,7 +1442,7 @@ export function SettingsPage() {
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={auditSaving}
+                    disabled={!canManageSession || auditSaving}
                     onClick={handleSaveAuditSettings}
                   >
                     {auditSaving ? (
@@ -1316,7 +1455,7 @@ export function SettingsPage() {
                       </>
                     ) : (
                       <>
-                        <Save className="h-4 w-4 mr-1.5" /> Save Audit Settings
+                        <Save className="h-4 w-4 mr-1.5" /> {canManageSession ? "Save Audit Settings" : "Supervisor / Admin Only"}
                       </>
                     )}
                   </Button>

@@ -1239,6 +1239,7 @@ export type Database = {
     }
     Functions: {
       current_app_role: { Args: Record<PropertyKey, never>; Returns: string }
+      get_security_posture_summary: { Args: Record<PropertyKey, never>; Returns: Json }
     }
     Enums: {
       [_ in never]: never

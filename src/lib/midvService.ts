@@ -768,17 +768,19 @@ export const AUTHENTIC_ARCHETYPE_SPECIMENS: Record<string, any> = {
  * Fetch verified authentic ground-truth benchmark specimen for a specific archetype.
  */
 export async function getAuthenticArchetypeSample(archetypeId: string): Promise<any> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/dataset/authentic-sample?archetype=${encodeURIComponent(archetypeId)}`, {
-      method: "GET",
-      signal: AbortSignal.timeout(3000),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      return data;
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/dataset/authentic-sample?archetype=${encodeURIComponent(archetypeId)}`, {
+        method: "GET",
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return data;
+      }
+    } catch {
+      // Engine offline fallback
     }
-  } catch {
-    // Engine offline fallback
   }
   return AUTHENTIC_ARCHETYPE_SPECIMENS[archetypeId] || null;
 }
@@ -798,17 +800,31 @@ export async function fetchRealTimeCasesForTesting(): Promise<RealtimeLiveCase[]
 
     const caseIds = casesData.map((c: any) => c.id);
 
-    const [docsRes, mrzRes, ocrRes, tampRes, faceRes] = await Promise.all([
-      supabase.from("documents").select("id, case_id, document_type, country_code, image_width, image_height").in("case_id", caseIds),
-      supabase.from("mrz_results").select("id, document_id, raw_lines, present, document_number, date_of_birth, expiry_date, nationality"),
-      supabase.from("ocr_fields").select("id, ocr_result_id, field_name, field_value"),
-      supabase.from("tampering_results").select("id, document_id, probability, confidence"),
-      supabase.from("face_results").select("id, document_id, detected, quality"),
-    ]);
+    const docsRes = await supabase
+      .from("documents")
+      .select("id, case_id, document_type, country_code, image_width, image_height")
+      .in("case_id", caseIds);
 
     const docs = docsRes.data || [];
+    const docIds = docs.map((d: any) => d.id).filter(Boolean);
+
+    const [mrzRes, ocrResultsRes, tampRes, faceRes] = docIds.length > 0
+      ? await Promise.all([
+          supabase.from("mrz_results").select("id, document_id, raw_lines, present, document_number, date_of_birth, expiry_date, nationality").in("document_id", docIds),
+          supabase.from("ocr_results").select("id, document_id").in("document_id", docIds),
+          supabase.from("tampering_results").select("id, document_id, probability, confidence").in("document_id", docIds),
+          supabase.from("face_results").select("id, document_id, detected, quality").in("document_id", docIds),
+        ])
+      : [{ data: [] }, { data: [] }, { data: [] }, { data: [] }];
+
+    const ocrResultRows = ocrResultsRes.data || [];
+    const ocrResultIds = ocrResultRows.map((o: any) => o.id).filter(Boolean);
+    const ocrFieldsRes = ocrResultIds.length > 0
+      ? await supabase.from("ocr_fields").select("id, ocr_result_id, field_name, field_value").in("ocr_result_id", ocrResultIds)
+      : { data: [] };
+
     const mrzList = mrzRes.data || [];
-    const ocrFields = ocrRes.data || [];
+    const ocrFields = ocrFieldsRes.data || [];
     const tampList = tampRes.data || [];
     const faceList = faceRes.data || [];
 
@@ -817,6 +833,9 @@ export async function fetchRealTimeCasesForTesting(): Promise<RealtimeLiveCase[]
       const mrz = doc ? mrzList.find((m: any) => m.document_id === doc.id) : null;
       const tamp = doc ? tampList.find((t: any) => t.document_id === doc.id) : null;
       const face = doc ? faceList.find((f: any) => f.document_id === doc.id) : null;
+      const docOcrIds = new Set(
+        doc ? ocrResultRows.filter((o: any) => o.document_id === doc.id).map((o: any) => o.id) : []
+      );
 
       const fields: Record<string, string> = {};
       if (mrz?.document_number) fields.doc_number = mrz.document_number;
@@ -825,7 +844,7 @@ export async function fetchRealTimeCasesForTesting(): Promise<RealtimeLiveCase[]
       if (mrz?.nationality) fields.nationality = mrz.nationality;
 
       for (const of of ocrFields) {
-        if (of.field_name && of.field_value) {
+        if (docOcrIds.has(of.ocr_result_id) && of.field_name && of.field_value) {
           const key = of.field_name.toLowerCase();
           if (!fields[key]) fields[key] = of.field_value;
         }
@@ -883,14 +902,16 @@ export async function fetchRealTimeCasesForTesting(): Promise<RealtimeLiveCase[]
  * Fetch supported MIDV-2020 document archetypes from the Python engine.
  */
 export async function getMidvArchetypes(): Promise<MidvArchetype[]> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/dataset/archetypes`, { method: "GET", signal: AbortSignal.timeout(3000) });
-    if (res.ok) {
-      const data = await res.json();
-      return data.archetypes || [];
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/dataset/archetypes`, { method: "GET", signal: AbortSignal.timeout(3000) });
+      if (res.ok) {
+        const data = await res.json();
+        return data.archetypes || [];
+      }
+    } catch {
+      // Return standard fallback archetypes from MIDV-2020 specs
     }
-  } catch {
-    // Return standard fallback archetypes from MIDV-2020 specs
   }
   return [
     {
@@ -1092,11 +1113,13 @@ export async function getMidvArchetypes(): Promise<MidvArchetype[]> {
  * Fetch FaceForensics++ benchmark metadata.
  */
 export async function getFaceForensicsMetadata(): Promise<any> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/faceforensics/metadata`, { method: "GET", signal: AbortSignal.timeout(3000) });
-    if (res.ok) return await res.json();
-  } catch {
-    // Return static metadata fallback
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/faceforensics/metadata`, { method: "GET", signal: AbortSignal.timeout(3000) });
+      if (res.ok) return await res.json();
+    } catch {
+      // Return static metadata fallback
+    }
   }
   return {
     name: "FaceForensics++ (FF++)",
@@ -1120,20 +1143,22 @@ export async function verifyWithFaceForensics(payload: {
   document_id?: string;
   processing_run_id?: string;
 }): Promise<FaceForensicsResult> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/faceforensics/verify`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(12000),
-    });
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/faceforensics/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12000),
+      });
 
-    if (res.ok) {
-      const data = await res.json();
-      return { ...data, engine_mode: "PYTHON_SERVICE" };
+      if (res.ok) {
+        const data = await res.json();
+        return { ...data, engine_mode: "PYTHON_SERVICE" };
+      }
+    } catch {
+      // Air-gapped / client-side fallback
     }
-  } catch {
-    // Air-gapped / client-side fallback
   }
 
   return runClientFaceForensicsFallback(payload);
@@ -1156,20 +1181,22 @@ export async function verifyWithMidvLlm(payload: {
   document_id?: string;
   processing_run_id?: string;
 }): Promise<MidvVerificationResult> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/verify`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(12000),
-    });
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12000),
+      });
 
-    if (res.ok) {
-      const data = await res.json();
-      return { ...data, engine_mode: "PYTHON_SERVICE" };
+      if (res.ok) {
+        const data = await res.json();
+        return { ...data, engine_mode: "PYTHON_SERVICE" };
+      }
+    } catch {
+      // Use high-fidelity client-side forensic fallback if Python service is offline
     }
-  } catch {
-    // Use high-fidelity client-side forensic fallback if Python service is offline
   }
 
   return runClientFallbackVerification(payload);
@@ -1191,20 +1218,22 @@ export async function verifyRealtimeCase(liveCase: RealtimeLiveCase): Promise<Mi
     face: liveCase.face,
   };
 
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/realtime/test-case`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(12000),
-    });
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/realtime/test-case`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12000),
+      });
 
-    if (res.ok) {
-      const data = await res.json();
-      return { ...data, engine_mode: "PYTHON_SERVICE" };
+      if (res.ok) {
+        const data = await res.json();
+        return { ...data, engine_mode: "PYTHON_SERVICE" };
+      }
+    } catch {
+      // Engine offline fallback
     }
-  } catch {
-    // Engine offline fallback
   }
 
   return runClientFallbackVerification(payload);
@@ -1214,14 +1243,16 @@ export async function verifyRealtimeCase(liveCase: RealtimeLiveCase): Promise<Mi
  * Execute automated benchmark suite on MIDV-2020 dataset.
  */
 export async function runMidvBenchmark(): Promise<any> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/benchmark`, {
-      method: "POST",
-      signal: AbortSignal.timeout(15000),
-    });
-    if (res.ok) return await res.json();
-  } catch {
-    // Return standard benchmark response
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/benchmark`, {
+        method: "POST",
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.ok) return await res.json();
+    } catch {
+      // Return standard benchmark response
+    }
   }
   return {
     dataset: "MIDV-2020 (Mobile Identity Document Benchmark)",
@@ -1243,14 +1274,16 @@ export async function runMidvBenchmark(): Promise<any> {
  * Execute automated benchmark suite on FaceForensics++ c23 dataset.
  */
 export async function runFaceForensicsBenchmark(): Promise<any> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/faceforensics/benchmark`, {
-      method: "POST",
-      signal: AbortSignal.timeout(15000),
-    });
-    if (res.ok) return await res.json();
-  } catch {
-    // Return client-side FaceForensics++ benchmark data
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/faceforensics/benchmark`, {
+        method: "POST",
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.ok) return await res.json();
+    } catch {
+      // Return client-side FaceForensics++ benchmark data
+    }
   }
   return {
     benchmark_name: "FaceForensics++ (FF++)",
@@ -1523,30 +1556,32 @@ export function runClientNeuralInference(payload: any): NeuralClassificationResu
 }
 
 export async function getAuthoritativeDatasets(): Promise<AuthoritativeDataset[]> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/datasets/catalog`, { signal: AbortSignal.timeout(3000) });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.catalog && typeof data.catalog === "object") {
-        return Object.entries(data.catalog).map(([key, item]: [string, any]) => ({
-          id: key,
-          name: item.name,
-          category: item.focus?.includes("Deepfake") ? "BIOMETRICS_DEEPFAKE" : item.focus?.includes("Quad") ? "GEOMETRY_HOMOGRAPHY" : "DOCUMENT_FRAUD",
-          author: item.author || item.institution || "Research Consortium",
-          institution: item.institution || item.author || "International Lab",
-          paperTitle: item.name,
-          paperUrl: item.url || item.provider_url,
-          repoUrl: item.url || item.provider_url,
-          description: item.focus || item.name,
-          samplesCount: item.records_approx || "Benchmark Suite",
-          status: "EMBEDDED_AIR_GAPPED",
-          integrationScope: item.extracted_features?.join(", ") || "Forensic inspection",
-          featuresExtracted: item.extracted_features || [],
-        }));
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/datasets/catalog`, { signal: AbortSignal.timeout(3000) });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.catalog && typeof data.catalog === "object") {
+          return Object.entries(data.catalog).map(([key, item]: [string, any]) => ({
+            id: key,
+            name: item.name,
+            category: item.focus?.includes("Deepfake") ? "BIOMETRICS_DEEPFAKE" : item.focus?.includes("Quad") ? "GEOMETRY_HOMOGRAPHY" : "DOCUMENT_FRAUD",
+            author: item.author || item.institution || "Research Consortium",
+            institution: item.institution || item.author || "International Lab",
+            paperTitle: item.name,
+            paperUrl: item.url || item.provider_url,
+            repoUrl: item.url || item.provider_url,
+            description: item.focus || item.name,
+            samplesCount: item.records_approx || "Benchmark Suite",
+            status: "EMBEDDED_AIR_GAPPED",
+            integrationScope: item.extracted_features?.join(", ") || "Forensic inspection",
+            featuresExtracted: item.extracted_features || [],
+          }));
+        }
       }
+    } catch {
+      // Return embedded offline catalog
     }
-  } catch {
-    // Return embedded offline catalog
   }
   return AUTHORITATIVE_DATASETS;
 }
@@ -1562,14 +1597,16 @@ export async function getModelStatus(): Promise<{
   training_metadata?: any;
   checkpoint_path?: string;
 }> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/model/status`, {
-      method: "GET",
-      signal: AbortSignal.timeout(3000),
-    });
-    if (res.ok) return await res.json();
-  } catch {
-    // Offline client-side fallback using embedded weights
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/model/status`, {
+        method: "GET",
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) return await res.json();
+    } catch {
+      // Offline client-side fallback using embedded weights
+    }
   }
   return {
     is_trained: true,
@@ -1596,16 +1633,18 @@ export async function trainLocalModel(options: {
   history: Array<{ epoch: number; train_loss: number; train_accuracy: number; val_loss: number; val_accuracy: number }>;
   confusion_matrix: number[][];
 }> {
-  try {
-    const res = await fetch(`${MIDV_API_BASE}/model/train`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(options),
-      signal: AbortSignal.timeout(180000),
-    });
-    if (res.ok) return await res.json();
-  } catch {
-    // Fallback to client-side training simulation if python daemon is offline
+  if (shouldProbeMidvEngine()) {
+    try {
+      const res = await fetch(`${MIDV_API_BASE}/model/train`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(options),
+        signal: AbortSignal.timeout(180000),
+      });
+      if (res.ok) return await res.json();
+    } catch {
+      // Fallback to client-side training simulation if python daemon is offline
+    }
   }
   return {
     success: true,

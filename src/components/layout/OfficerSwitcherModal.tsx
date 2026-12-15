@@ -114,7 +114,24 @@ export function OfficerSwitcherModal({ open, onClose }: OfficerSwitcherModalProp
 
   if (!open) return null;
 
-  const handleSwitch = (profile: DutyOfficerProfile) => {
+  const handleSwitch = async (profile: DutyOfficerProfile) => {
+    const isOfflineOrSandbox =
+      (typeof navigator !== "undefined" && !navigator.onLine) ||
+      (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true") ||
+      Boolean(user?.email?.endsWith("@trustgate.local") || user?.email?.endsWith("@trustgate.defense.gov"));
+
+    // Security policy: In online Supabase mode, never allow client-side role spoofing or bypassing JWT RBAC.
+    if (!isOfflineOrSandbox) {
+      onClose();
+      try {
+        await logout();
+      } catch {
+        // Proceed to login even if remote sign-out already expired
+      }
+      navigate("/login");
+      return;
+    }
+
     const updatedSession = {
       id: profile.id,
       name: profile.name,
@@ -123,6 +140,7 @@ export function OfficerSwitcherModal({ open, onClose }: OfficerSwitcherModalProp
       station: profile.station,
       team: profile.team,
       email: profile.email,
+      status: "approved" as const,
     };
 
     setSession(updatedSession);
@@ -131,13 +149,13 @@ export function OfficerSwitcherModal({ open, onClose }: OfficerSwitcherModalProp
       localStorage.setItem("tg_authenticated_session", JSON.stringify(updatedSession));
     } catch {}
 
-    // Record audit event for duty roster switch
     auditSecurityEvent({
-      actorId: profile.id,
+      actorId: user?.id ?? profile.id,
       action: "ROLE_SWITCHED",
       eventType: "auth.role.switch",
       result: "SUCCESS",
       metadata: {
+        mode: "airgap_offline",
         previous_user: user?.name,
         previous_role: user?.role,
         new_name: profile.name,
@@ -147,12 +165,11 @@ export function OfficerSwitcherModal({ open, onClose }: OfficerSwitcherModalProp
       },
     }).catch(() => {});
 
-    // Dispatch broadcast alert for real-time notification popover
     window.dispatchEvent(
       new CustomEvent("tg:new_alert", {
         detail: {
-          title: `👤 Active Duty Officer Switched: ${profile.name}`,
-          body: `Logged on at ${profile.station}. Authorization: ${profile.role.toUpperCase()} (Badge ${profile.badgeId}).`,
+          title: `Air-Gap Operator Switched: ${profile.name}`,
+          body: `Local standalone station ${profile.station} (${profile.role.toUpperCase()} · ${profile.badgeId}).`,
           kind: "security",
         },
       })

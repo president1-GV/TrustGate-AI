@@ -7,28 +7,36 @@ const STATIC_CORS_HEADERS = {
   Vary: "Origin",
 };
 
-function getCorsHeaders(req: Request): Record<string, string> {
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://trustgate-ai-ten.vercel.app",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+];
+
+function resolveCors(req: Request): { headers: Record<string, string>; originAllowed: boolean } {
   const configured = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const reqOrigin = req.headers.get("Origin") ?? "";
-  const allowOrigin =
-    configured.length === 0
-      ? "*"
-      : configured.includes(reqOrigin)
-      ? reqOrigin
-      : configured[0];
+  const allowList = configured.length > 0 ? configured : DEFAULT_ALLOWED_ORIGINS;
+  const reqOrigin = (req.headers.get("Origin") ?? "").trim();
+  if (!reqOrigin) {
+    return { headers: { ...STATIC_CORS_HEADERS }, originAllowed: true };
+  }
+  const originAllowed = allowList.includes(reqOrigin);
   return {
-    ...STATIC_CORS_HEADERS,
-    "Access-Control-Allow-Origin": allowOrigin,
+    headers: originAllowed
+      ? { ...STATIC_CORS_HEADERS, "Access-Control-Allow-Origin": reqOrigin }
+      : { ...STATIC_CORS_HEADERS },
+    originAllowed,
   };
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_ROLES = new Set(["officer", "supervisor", "admin", "analyst"]);
 
-function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string> = { "Access-Control-Allow-Origin": "*", ...STATIC_CORS_HEADERS }): Response {
+function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string> = { ...STATIC_CORS_HEADERS }): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -39,8 +47,11 @@ function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, s
 }
 
 Deno.serve(async (req: Request) => {
-  const corsHeaders = getCorsHeaders(req);
+  const { headers: corsHeaders, originAllowed } = resolveCors(req);
   const respond = (body: unknown, status = 200) => jsonResponse(body, status, corsHeaders);
+  if (!originAllowed) {
+    return respond({ error: "Origin not allowed" }, 403);
+  }
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -208,6 +219,38 @@ Deno.serve(async (req: Request) => {
         },
       },
     ]);
+
+    try {
+      await supabaseAdmin.from("security_events").insert([
+        {
+          actor_id: caller.id,
+          event_type: isAdmit ? "auth.member.admitted" : "auth.member.denied",
+          severity: isAdmit ? "INFO" : "MEDIUM",
+          message: isAdmit
+            ? `Administrator admitted ${existingReq.email} (${existingReq.process_id})`
+            : `Administrator rejected ${existingReq.email} (${existingReq.process_id})`,
+          metadata: {
+            request_id: requestId,
+            target_user_id: existingReq.user_id,
+            target_role: targetRole ?? existingReq.requested_role,
+          },
+        },
+      ]);
+      if (existingReq.user_id) {
+        await supabaseAdmin.from("notifications").insert([
+          {
+            user_id: existingReq.user_id,
+            title: isAdmit ? "Station Clearance Approved" : "Station Clearance Rejected",
+            body: isAdmit
+              ? `Your station authorization (${existingReq.process_id}) has been approved.`
+              : `Your authorization request (${existingReq.process_id}) was declined${rejectionReason ? `: ${rejectionReason}` : "."}`,
+            kind: isAdmit ? "security" : "high_risk",
+          },
+        ]);
+      }
+    } catch {
+      // Non-blocking security observability insert
+    }
 
     return respond({ success: true, request: updatedReq }, 200);
   } catch (err) {

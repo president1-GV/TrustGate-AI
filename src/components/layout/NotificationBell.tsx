@@ -9,7 +9,7 @@ import {
   CheckCircle2,
   Volume2,
   VolumeX,
-  PlusCircle,
+  RefreshCw,
   ExternalLink,
   Radio,
 } from "lucide-react";
@@ -17,6 +17,11 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { cn, formatTimeAgo } from "@/lib/utils";
+import { useAuthStore } from "@/providers/AuthProvider";
+import { supabase, subscribeToRealtimeTable } from "@/lib/supabase";
+import { isOfflineOrAirGap, listNotifications, markNotificationRead } from "@/lib/db";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface AlertNotification {
   id: string;
@@ -28,53 +33,6 @@ export interface AlertNotification {
   read_at?: string | null;
   created_at: string;
 }
-
-const DEFAULT_BORDER_ALERTS: AlertNotification[] = [
-  {
-    id: "alt-01",
-    title: "🚨 High-Risk Passport Intercepted (Case #TG-9182)",
-    body: "Biometric face verification score 42.1% (Threshold 80.0%). ICAO 9303 Line 2 checksum mismatch on birth date field.",
-    kind: "high_risk",
-    case_id: "c-1001",
-    read_at: null,
-    created_at: new Date(Date.now() - 3 * 60 * 1000).toISOString(),
-  },
-  {
-    id: "alt-02",
-    title: "⚠️ Tampering Anomaly: Photo Zone ELA Residual",
-    body: "Error Level Analysis detected 8.7% compression residual (max threshold 5.0%) in ID photo boundary. Secondary inspection required.",
-    kind: "security",
-    case_id: "c-1002",
-    read_at: null,
-    created_at: new Date(Date.now() - 14 * 60 * 1000).toISOString(),
-  },
-  {
-    id: "alt-03",
-    title: "🔴 Watchlist Interception: Interpol SLTD Match",
-    body: "Document X8921003 flagged on Stolen & Lost Travel Documents database. Terminal gate lockdown protocol activated.",
-    kind: "high_risk",
-    case_id: "c-1003",
-    read_at: null,
-    created_at: new Date(Date.now() - 42 * 60 * 1000).toISOString(),
-  },
-  {
-    id: "alt-04",
-    title: "🛡️ Terminal 01 Cryptographic SHA-256 Active",
-    body: "Indo-Nepal ICP Raxaul node operational. All scanned identity documents bound to SHA-256 hash provenance audit trail.",
-    kind: "system",
-    read_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-    created_at: new Date(Date.now() - 75 * 60 * 1000).toISOString(),
-  },
-  {
-    id: "alt-05",
-    title: "📋 Supervisor Escalation Referral Pending",
-    body: "Inspector Rajesh Kumar submitted case #TG-9169 for supervisor sign-off on borderline facial landmark geometry.",
-    kind: "review",
-    case_id: "c-1004",
-    read_at: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
-    created_at: new Date(Date.now() - 150 * 60 * 1000).toISOString(),
-  },
-];
 
 function playAlertChime() {
   try {
@@ -122,32 +80,80 @@ function kindIcon(kind: string) {
 }
 
 export function NotificationBell() {
+  const user = useAuthStore((s) => s.user);
   const [open, setOpen] = React.useState(false);
   const [filter, setFilter] = React.useState<"all" | "high_risk" | "security" | "unread">("all");
   const [soundEnabled, setSoundEnabled] = React.useState(true);
   const [animating, setAnimating] = React.useState(false);
+  const [refreshing, setRefreshing] = React.useState(false);
   const navigate = useNavigate();
 
-  // Load notifications from local storage with initial border defaults
+  const isOfflineMode =
+    isOfflineOrAirGap() ||
+    !user?.id ||
+    !UUID_REGEX.test(user.id) ||
+    Boolean(user.email?.endsWith("@trustgate.local") || user.email?.endsWith("@trustgate.defense.gov"));
+
   const [alerts, setAlerts] = React.useState<AlertNotification[]>(() => {
+    if (!isOfflineMode) return [];
     try {
       const stored = localStorage.getItem("tg_border_alerts");
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {}
-    return DEFAULT_BORDER_ALERTS;
+    return [];
   });
 
-  // Persist alerts to localStorage
-  React.useEffect(() => {
+  const loadLiveNotifications = React.useCallback(async () => {
+    if (isOfflineMode || !user?.id || !UUID_REGEX.test(user.id)) return;
+    setRefreshing(true);
     try {
-      localStorage.setItem("tg_border_alerts", JSON.stringify(alerts));
-    } catch {}
-  }, [alerts]);
+      const rows = await listNotifications(user.id);
+      setAlerts(
+        rows.map((r) => ({
+          id: r.id,
+          user_id: r.user_id,
+          title: r.title,
+          body: r.body,
+          kind: (["high_risk", "security", "review", "system", "info"].includes(r.kind)
+            ? r.kind
+            : "info") as AlertNotification["kind"],
+          case_id: r.case_id ?? null,
+          read_at: r.read_at ?? null,
+          created_at: r.created_at,
+        }))
+      );
+    } catch (err) {
+      console.warn("[NotificationBell] Live notifications query failed:", err);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [isOfflineMode, user?.id]);
 
-  // Listen for real-time alerts across the application (e.g. from Screening, Camera, or Officer switch)
+  React.useEffect(() => {
+    if (isOfflineMode) {
+      try {
+        localStorage.setItem("tg_border_alerts", JSON.stringify(alerts));
+      } catch {}
+    }
+  }, [alerts, isOfflineMode]);
+
+  React.useEffect(() => {
+    if (isOfflineMode || !user?.id || !UUID_REGEX.test(user.id)) return;
+    loadLiveNotifications();
+    const unsub = subscribeToRealtimeTable(
+      `notifications-${user.id}`,
+      "notifications",
+      () => {
+        loadLiveNotifications();
+      }
+    );
+    return () => unsub();
+  }, [isOfflineMode, user?.id, loadLiveNotifications]);
+
+  // Listen for real-time screening alerts in the active browser tab
   React.useEffect(() => {
     const handleNewAlert = (e: Event) => {
       const detail = (e as CustomEvent).detail;
@@ -163,62 +169,65 @@ export function NotificationBell() {
         created_at: new Date().toISOString(),
       };
 
-      setAlerts((prev) => [newAlert, ...prev]);
+      setAlerts((prev) => {
+        // Avoid duplicating DB row if already fetched via realtime
+        if (detail.case_id && prev.some((a) => a.case_id === detail.case_id && a.title === detail.title)) {
+          return prev;
+        }
+        return [newAlert, ...prev];
+      });
       setAnimating(true);
       setTimeout(() => setAnimating(false), 1200);
 
       if (soundEnabled) {
         playAlertChime();
       }
+      if (!isOfflineMode) {
+        setTimeout(() => {
+          loadLiveNotifications();
+        }, 700);
+      }
     };
 
     window.addEventListener("tg:new_alert", handleNewAlert);
     return () => window.removeEventListener("tg:new_alert", handleNewAlert);
-  }, [soundEnabled]);
+  }, [soundEnabled, isOfflineMode, loadLiveNotifications]);
 
   const unreadCount = alerts.filter((a) => !a.read_at).length;
 
-  const markAllRead = () => {
+  const markAllRead = async () => {
     const now = new Date().toISOString();
     setAlerts((prev) => prev.map((a) => ({ ...a, read_at: a.read_at || now })));
+    if (!isOfflineMode && user?.id && UUID_REGEX.test(user.id)) {
+      await supabase
+        .from("notifications")
+        .update({ read_at: now })
+        .eq("user_id", user.id)
+        .is("read_at", null);
+    }
   };
 
-  const markOneRead = (id: string) => {
-    const now = new Date().toISOString();
+  const markOneRead = async (id: string) => {
+    const current = alerts.find((a) => a.id === id);
+    const nextReadAt = current?.read_at ? null : new Date().toISOString();
     setAlerts((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, read_at: a.read_at ? null : now } : a))
+      prev.map((a) => (a.id === id ? { ...a, read_at: nextReadAt } : a))
     );
+    if (!isOfflineMode && user?.id && UUID_REGEX.test(id) && nextReadAt) {
+      await markNotificationRead(id, user.id).catch(() => {});
+    }
   };
 
-  const dismissAlert = (id: string, e: React.MouseEvent) => {
+  const dismissAlert = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     setAlerts((prev) => prev.filter((a) => a.id !== id));
-  };
-
-  // Simulate a realistic live border alert for immediate testing
-  const triggerTestAlert = () => {
-    const testCases = [
-      {
-        title: "🚨 Live Intercept: Biometric Face Mismatch (Case #TG-9430)",
-        body: "Facial landmark distance 0.38 (Confidence FAIL). Photo tampering suspected in document TD3 passport.",
-        kind: "high_risk" as const,
-        case_id: "c-1001",
-      },
-      {
-        title: "⚠️ High ELA Residual Detected: 9.2% (Case #TG-9431)",
-        body: "Document security pattern broken in MRZ region. Ghost portrait missing required UV watermarks.",
-        kind: "security" as const,
-        case_id: "c-1002",
-      },
-      {
-        title: "🛡️ Watchlist Alert: Stolen Passport Record Hit",
-        body: "Passport Serial #P984210 matching Interpol Lost & Stolen Travel Documents (SLTD) database.",
-        kind: "high_risk" as const,
-        case_id: "c-1003",
-      },
-    ];
-    const picked = testCases[Math.floor(Math.random() * testCases.length)];
-    window.dispatchEvent(new CustomEvent("tg:new_alert", { detail: picked }));
+    if (!isOfflineMode && user?.id && UUID_REGEX.test(id)) {
+      await supabase
+        .from("notifications")
+        .delete()
+        .eq("id", id)
+        .eq("user_id", user.id);
+    }
   };
 
   // Filtered alerts
@@ -299,12 +308,13 @@ export function NotificationBell() {
 
               <button
                 type="button"
-                onClick={triggerTestAlert}
-                className="flex items-center gap-1 text-[11px] font-mono text-signal-cyan hover:text-white bg-signal-blue/15 hover:bg-signal-blue/25 border border-signal-blue/30 transition-all px-2 py-1 rounded cursor-pointer"
-                title="Dispatch simulated high-risk alert"
+                onClick={() => loadLiveNotifications()}
+                disabled={refreshing || isOfflineMode}
+                className="flex items-center gap-1 text-[11px] font-mono text-signal-cyan hover:text-white bg-signal-blue/15 hover:bg-signal-blue/25 border border-signal-blue/30 transition-all px-2 py-1 rounded cursor-pointer disabled:opacity-50"
+                title={isOfflineMode ? "Offline local alerts mode" : "Refresh live alerts from Supabase"}
               >
-                <PlusCircle className="h-3 w-3" />
-                Simulate Alert
+                <RefreshCw className={cn("h-3 w-3", refreshing && "animate-spin")} />
+                {isOfflineMode ? "Local" : "Sync"}
               </button>
 
               <button
@@ -373,7 +383,7 @@ export function NotificationBell() {
                   onClick={() => {
                     markOneRead(alert.id);
                     if (alert.case_id) {
-                      navigate(`/cases`);
+                      navigate(UUID_REGEX.test(alert.case_id) ? `/cases/${alert.case_id}` : "/cases");
                       setOpen(false);
                     }
                   }}

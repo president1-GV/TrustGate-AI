@@ -316,8 +316,16 @@ export async function admitMemberRequest(
     }
   }
 
-  // 3. Fallback for offline/test environments if DB update did not return row
-  if (!updatedReq) {
+  // 3. Fallback ONLY for offline/air-gap/local test environments; never mask an online auth rejection
+  const isOfflineOrAirGap =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+  const isLocalStubId = requestId.startsWith("local-") || requestId.startsWith("req-");
+  const isAuthRefusal =
+    typeof remoteError === "string" &&
+    /(forbidden|unauthorized|row-level security|401|403|admin role required)/i.test(remoteError);
+
+  if (!updatedReq && (isOfflineOrAirGap || isLocalStubId) && !isAuthRefusal) {
     const cached = getCachedRequests();
     const match = cached.find((r) => r.id === requestId || r.process_id === requestId);
     if (match) {
@@ -461,8 +469,16 @@ export async function denyMemberRequest(
     }
   }
 
-  // 3. Fallback for offline/test environments
-  if (!updatedReq) {
+  // 3. Fallback ONLY for offline/air-gap/local test environments; never mask an online auth rejection
+  const isOfflineOrAirGapDeny =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+  const isLocalStubDenyId = requestId.startsWith("local-") || requestId.startsWith("req-");
+  const isAuthRefusalDeny =
+    typeof remoteError === "string" &&
+    /(forbidden|unauthorized|row-level security|401|403|admin role required)/i.test(remoteError);
+
+  if (!updatedReq && (isOfflineOrAirGapDeny || isLocalStubDenyId) && !isAuthRefusalDeny) {
     const cached = getCachedRequests();
     const match = cached.find((r) => r.id === requestId || r.process_id === requestId);
     if (match) {

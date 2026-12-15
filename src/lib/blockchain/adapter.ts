@@ -126,8 +126,15 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
       anchored_at: now,
     };
 
-    // 6. Persist to PostgreSQL `blockchain_audit_anchors`
-    try {
+    // 6. Persist to PostgreSQL `blockchain_audit_anchors` when online & authenticated
+    const hasLiveSession =
+      typeof navigator === "undefined" || navigator.onLine
+        ? Boolean((await supabase.auth.getSession().catch(() => null))?.data?.session?.access_token)
+        : false;
+    const simulatedAirGap =
+      typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true";
+
+    if (hasLiveSession && !simulatedAirGap) {
       await ensureAuthenticatedClient();
       const { data, error } = await supabase
         .from("blockchain_audit_anchors")
@@ -143,8 +150,6 @@ export class PermissionedBlockchainAdapter implements BlockchainAuditAdapter {
       if (data) {
         return data as unknown as BlockchainAnchorRecord;
       }
-    } catch (insertErr) {
-      console.warn("[BlockchainAdapter] Persistent insert warning (falling back to memory record):", insertErr);
     }
 
     return anchorRecord;
