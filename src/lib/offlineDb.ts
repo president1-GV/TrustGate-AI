@@ -1779,10 +1779,28 @@ export async function syncLocalDbWithRemote(): Promise<number> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(["cases"], "readwrite");
       const store = tx.objectStore("cases");
+      const existingReq = store.getAll();
 
-      for (const item of uniqueToInsert) {
-        store.put(item);
-      }
+      existingReq.onsuccess = () => {
+        const existingRows = (existingReq.result as Array<{ id?: string; case_code?: string }>) || [];
+        const idByCaseCode = new Map<string, string>();
+        for (const row of existingRows) {
+          if (row.case_code && row.id) {
+            idByCaseCode.set(row.case_code, row.id);
+          }
+        }
+
+        for (const item of uniqueToInsert) {
+          const conflictingId = item.case_code ? idByCaseCode.get(item.case_code) : undefined;
+          if (conflictingId && conflictingId !== item.id) {
+            store.delete(conflictingId);
+          }
+          if (item.case_code && item.id) {
+            idByCaseCode.set(item.case_code, item.id);
+          }
+          store.put(item);
+        }
+      };
 
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -1818,7 +1836,7 @@ export async function syncLocalDbWithRemote(): Promise<number> {
 
     return uniqueToInsert.length;
   } catch (e) {
-    console.warn("[TrustGate Offline DB] syncLocalDbWithRemote exception:", e);
+    console.warn("[TrustGate Offline DB] syncLocalDbWithRemote exception:", e instanceof Error ? e.message : String(e));
     return 0;
   }
 }

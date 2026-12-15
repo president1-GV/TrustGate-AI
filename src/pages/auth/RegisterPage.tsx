@@ -34,6 +34,7 @@ export function RegisterPage() {
   const [showPass, setShowPass] = React.useState(false);
   const [showConfirm, setShowConfirm] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = React.useState<string | null>(null);
 
   const {
     register,
@@ -46,6 +47,7 @@ export function RegisterPage() {
 
   async function onSubmit(values: RegisterForm) {
     setErrorMsg(null);
+    setNoticeMsg(null);
     try {
       // register() signs up + signs in → hydrates auth store
       const leakErr = await validatePasswordNotLeaked(values.password);
@@ -63,7 +65,11 @@ export function RegisterPage() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Registration failed. Please try again.";
-      setErrorMsg(msg);
+      if (msg.startsWith("Account created.")) {
+        setNoticeMsg(msg);
+      } else {
+        setErrorMsg(msg);
+      }
     }
   }
 
@@ -125,6 +131,13 @@ export function RegisterPage() {
               Register as an officer. All registrations require supervisory approval.
             </p>
           </div>
+
+          {noticeMsg && (
+            <Alert severity="success" className="mb-5 text-emerald-700 dark:text-emerald-300">
+              <AlertTitle className="text-xs">Account created — verify your email</AlertTitle>
+              <AlertDescription className="text-xs">{noticeMsg}</AlertDescription>
+            </Alert>
+          )}
 
           {errorMsg && (
             <Alert severity="destructive" className="mb-5">
@@ -199,6 +212,9 @@ export function RegisterPage() {
                   {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              {!errors.password && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{PASSWORD_REQUIREMENTS_HINT}</p>
+              )}
               {errors.password && (
                 <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{errors.password.message}</p>
               )}
