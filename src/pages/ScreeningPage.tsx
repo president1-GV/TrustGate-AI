@@ -272,6 +272,9 @@ export function ScreeningPage() {
   const queryClient = useQueryClient();
   const savingRef = React.useRef(false);
   const inFlightCheckinPromiseRef = React.useRef<Promise<any> | null>(null);
+  const activeCaseCodeRef = React.useRef<string | null>(null);
+  const persistedCaseRef = React.useRef<{ runId: string; caseId: string; caseCode: string } | null>(null);
+  const autoClearAttemptedRunIdRef = React.useRef<string | null>(null);
   const [saveSuccessNotice, setSaveSuccessNotice] = React.useState<string | null>(null);
   const [saveError, setSaveError] = React.useState<string | null>(null);
 
@@ -350,6 +353,11 @@ export function ScreeningPage() {
       screeningCtx.processingRunId !== lastSyncedRunIdRef.current
     ) {
       lastSyncedRunIdRef.current = screeningCtx.processingRunId;
+      activeRunIdRef.current = screeningCtx.processingRunId;
+      inFlightCheckinPromiseRef.current = null;
+      activeCaseCodeRef.current = null;
+      persistedCaseRef.current = null;
+      autoClearAttemptedRunIdRef.current = null;
       setResult(screeningCtx.pipelineResult);
       if (screeningCtx.documentImage) {
         setStorageInfo({
@@ -539,6 +547,10 @@ export function ScreeningPage() {
     currentDataUrlRef.current = null;
     activeRunIdRef.current = null;
     lastSyncedRunIdRef.current = null;
+    inFlightCheckinPromiseRef.current = null;
+    activeCaseCodeRef.current = null;
+    persistedCaseRef.current = null;
+    autoClearAttemptedRunIdRef.current = null;
     if (inputRef.current) {
       inputRef.current.value = "";
     }
@@ -579,6 +591,10 @@ export function ScreeningPage() {
 
     const runId = "run_" + Date.now() + "_" + Math.random().toString(36).substring(2, 9);
     activeRunIdRef.current = runId;
+    inFlightCheckinPromiseRef.current = null;
+    activeCaseCodeRef.current = null;
+    persistedCaseRef.current = null;
+    autoClearAttemptedRunIdRef.current = null;
     setCaptureSource("camera");
     currentFileRef.current = file;
     setError(null);
@@ -625,6 +641,7 @@ export function ScreeningPage() {
       triggerMidvAudit(pipelineResult, sInfo, "camera", provenance, runId);
 
       const cameraCaseCode = genCaseCode();
+      activeCaseCodeRef.current = cameraCaseCode;
       setCheckinLoading(true);
       const checkinPromise = autoCheckinCameraScan({
         userId: user?.id,
@@ -640,6 +657,13 @@ export function ScreeningPage() {
         .then((chk) => {
           if (activeRunIdRef.current === runId) {
             setCameraCheckin(chk);
+            if (chk.caseId) {
+              persistedCaseRef.current = {
+                runId,
+                caseId: chk.caseId,
+                caseCode: chk.caseCode || cameraCaseCode,
+              };
+            }
             const dUrl = currentDataUrlRef.current;
             if (dUrl) {
               try {
@@ -697,6 +721,10 @@ export function ScreeningPage() {
     // 1. Concurrency token
     const runId = "run_" + Date.now() + "_" + Math.random().toString(36).substring(2, 9);
     activeRunIdRef.current = runId;
+    inFlightCheckinPromiseRef.current = null;
+    activeCaseCodeRef.current = null;
+    persistedCaseRef.current = null;
+    autoClearAttemptedRunIdRef.current = null;
 
     // 2. Clear state from previous run while keeping activeRunIdRef set
     setError(null);
@@ -787,6 +815,7 @@ export function ScreeningPage() {
           : "Passport";
       const countryCode = (r.mrz?.nationality as string) || (detectedDocType === "aadhaar" ? "IND" : null);
       const assignedCaseCode = genCaseCode();
+      activeCaseCodeRef.current = assignedCaseCode;
       registerUserScannedSpecimen({
         id: runId,
         case_code: assignedCaseCode,
@@ -866,6 +895,13 @@ export function ScreeningPage() {
         .then((chk) => {
           if (activeRunIdRef.current === runId) {
             setCameraCheckin(chk);
+            if (chk.caseId) {
+              persistedCaseRef.current = {
+                runId,
+                caseId: chk.caseId,
+                caseCode: chk.caseCode || assignedCaseCode,
+              };
+            }
             const dUrl = currentDataUrlRef.current;
             if (dUrl) {
               try {
@@ -922,7 +958,10 @@ export function ScreeningPage() {
 
   // Automated Border Clearance (e-Gate) Autonomous Execution
   React.useEffect(() => {
-    if (!result || busy || !autoClearEnabled || autoClearResult) return;
+    const runId = activeRunIdRef.current || lastSyncedRunIdRef.current || result?.provenance?.processingRunId || null;
+    if (!result || busy || checkinLoading || !autoClearEnabled || autoClearResult || !runId) return;
+    if (autoClearAttemptedRunIdRef.current === runId) return;
+    autoClearAttemptedRunIdRef.current = runId;
 
     const isPassed =
       (result.risk?.level ?? "HIGH") === "LOW" &&
@@ -933,53 +972,77 @@ export function ScreeningPage() {
         ((result.docDetect?.documentType ?? "unknown") !== "unknown" && (result.risk?.score ?? 100) < 35));
 
     if (isPassed) {
-      const code = cameraCheckin?.caseCode || genCaseCode();
-      const traveler =
-        result.mrz?.names?.primary
-          ? `${result.mrz.names.primary} ${result.mrz.names.secondary ?? ""}`.trim()
-          : (result.ocr?.fields?.find((f) => f.fieldName === "FULL_NAME")?.fieldValue as string) ||
-            "Verified Traveler";
+      let cancelled = false;
+      (async () => {
+        let existingCaseId =
+          persistedCaseRef.current?.runId === runId ? persistedCaseRef.current.caseId : cameraCheckin?.caseId || null;
+        let code =
+          (persistedCaseRef.current?.runId === runId ? persistedCaseRef.current.caseCode : cameraCheckin?.caseCode) ||
+          activeCaseCodeRef.current ||
+          genCaseCode();
 
-      playGateClearanceChime();
+        if (!existingCaseId && inFlightCheckinPromiseRef.current) {
+          try {
+            const chk = await inFlightCheckinPromiseRef.current;
+            if (chk?.caseId) {
+              existingCaseId = chk.caseId;
+              code = chk.caseCode || code;
+            }
+          } catch {}
+        }
 
-      // If already persisted via autoCheckinCameraScan, do not create duplicate case
-      if (cameraCheckin?.caseId) {
-        setAutoClearResult({
-          cleared: true,
-          caseId: cameraCheckin.caseId,
+        if (cancelled || activeRunIdRef.current !== runId) return;
+
+        const traveler =
+          result.mrz?.names?.primary
+            ? `${result.mrz.names.primary} ${result.mrz.names.secondary ?? ""}`.trim()
+            : (result.ocr?.fields?.find((f) => f.fieldName === "FULL_NAME")?.fieldValue as string) ||
+              "Verified Traveler";
+
+        playGateClearanceChime();
+
+        // If already persisted via autoCheckinCameraScan, do not create duplicate case
+        if (existingCaseId) {
+          persistedCaseRef.current = { runId, caseId: existingCaseId, caseCode: code };
+          setAutoClearResult({
+            cleared: true,
+            caseId: existingCaseId,
+            caseCode: code,
+            timestamp: new Date().toLocaleTimeString(),
+            travelerName: traveler,
+          });
+
+          window.dispatchEvent(
+            new CustomEvent("tg:new_alert", {
+              detail: {
+                title: `✅ e-Gate Auto-Cleared: Case #${code}`,
+                body: `Traveler ${traveler} automatically cleared. Gate barrier opened.`,
+                kind: "review",
+                case_id: existingCaseId,
+              },
+            })
+          );
+          return;
+        }
+
+        const activeUserId = resolveValidActorId(user?.id);
+        activeCaseCodeRef.current = code;
+        saveScreeningCase({
+          userId: activeUserId,
           caseCode: code,
-          timestamp: new Date().toLocaleTimeString(),
-          travelerName: traveler,
-        });
-
-        window.dispatchEvent(
-          new CustomEvent("tg:new_alert", {
-            detail: {
-              title: `✅ e-Gate Auto-Cleared: Case #${code}`,
-              body: `Traveler ${traveler} automatically cleared. Gate barrier opened.`,
-              kind: "review",
-              case_id: cameraCheckin.caseId,
-            },
-          })
-        );
-        return;
-      }
-
-      const activeUserId = resolveValidActorId(user?.id);
-      saveScreeningCase({
-        userId: activeUserId,
-        caseCode: code,
-        result,
-        isDemo: false,
-        storageUrl: storageInfo?.url && !storageInfo.url.startsWith("blob:") ? storageInfo.url : undefined,
-        storageKey: storageInfo?.key,
-        storageBucket: storageInfo?.bucket,
-        mime: storageInfo?.mime,
-        fileSizeBytes: storageInfo?.size,
-        imageWidth: storageInfo?.width,
-        imageHeight: storageInfo?.height,
-      })
+          result,
+          isDemo: false,
+          storageUrl: storageInfo?.url && !storageInfo.url.startsWith("blob:") ? storageInfo.url : undefined,
+          storageKey: storageInfo?.key,
+          storageBucket: storageInfo?.bucket,
+          mime: storageInfo?.mime,
+          fileSizeBytes: storageInfo?.size,
+          imageWidth: storageInfo?.width,
+          imageHeight: storageInfo?.height,
+        })
           .then((newId) => {
+            if (activeRunIdRef.current !== runId) return;
+            persistedCaseRef.current = { runId, caseId: newId, caseCode: code };
             const docType = result.docDetect?.documentType || "passport";
             const docTypeLabel =
               docType === "aadhaar"
@@ -1026,14 +1089,18 @@ export function ScreeningPage() {
               travelerName: traveler,
             });
           });
+      })();
+      return () => {
+        cancelled = true;
+      };
     } else {
       setAutoClearResult({
         cleared: false,
-        caseCode: genCaseCode(),
+        caseCode: activeCaseCodeRef.current || genCaseCode(),
         timestamp: new Date().toLocaleTimeString(),
       });
     }
-  }, [result, busy, autoClearEnabled, autoClearResult, user, storageInfo]);
+  }, [result, busy, checkinLoading, autoClearEnabled, autoClearResult, cameraCheckin, user, storageInfo]);
 
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -1060,13 +1127,27 @@ export function ScreeningPage() {
     setSaveError(null);
     setSaveSuccessNotice(null);
 
-    let targetCaseId: string | null = null;
-    let targetCaseCode: string = cameraCheckin?.caseCode || genCaseCode();
+    const currentRunId = activeRunIdRef.current;
+    let targetCaseId: string | null =
+      (persistedCaseRef.current && persistedCaseRef.current.runId === currentRunId
+        ? persistedCaseRef.current.caseId
+        : null) ||
+      cameraCheckin?.caseId ||
+      autoClearResult?.caseId ||
+      null;
+    let targetCaseCode: string =
+      (persistedCaseRef.current && persistedCaseRef.current.runId === currentRunId
+        ? persistedCaseRef.current.caseCode
+        : null) ||
+      cameraCheckin?.caseCode ||
+      autoClearResult?.caseCode ||
+      activeCaseCodeRef.current ||
+      genCaseCode();
 
     try {
 
       // If an auto-checkin operation is in-flight, await its completion to avoid duplicate case creation
-      if (inFlightCheckinPromiseRef.current) {
+      if (!targetCaseId && inFlightCheckinPromiseRef.current) {
         try {
           const chk = await inFlightCheckinPromiseRef.current;
           if (chk?.caseId) {
@@ -1076,9 +1157,6 @@ export function ScreeningPage() {
         } catch (checkinErr) {
           console.warn("[TrustGate] In-flight checkin error caught during save:", checkinErr);
         }
-      } else if (cameraCheckin?.caseId) {
-        targetCaseId = cameraCheckin.caseId;
-        targetCaseCode = cameraCheckin.caseCode || targetCaseCode;
       }
 
       // If not yet persisted, perform authoritative persistence to database
@@ -1131,6 +1209,9 @@ export function ScreeningPage() {
         });
 
         targetCaseId = typeof newId === "string" ? newId : ((newId as any)?.caseId || (newId as any)?.id || "");
+        if (targetCaseId && currentRunId) {
+          persistedCaseRef.current = { runId: currentRunId, caseId: targetCaseId, caseCode: targetCaseCode };
+        }
       }
 
       // 5. Verify the backend response and persisted case ID

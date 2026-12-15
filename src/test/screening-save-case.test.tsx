@@ -341,4 +341,47 @@ describe("TRUSTGATE AI — Screening Save Case & Automatic Navigation Pipeline",
       expect(screen.getByText(/TG-TEST-CASE-8888/i)).toBeInTheDocument();
     });
   });
+
+  it("SAVE-07: LOW-risk Aadhaar e-Gate auto-clearance + Save Case & Open Review persists exactly one case without duplicates", async () => {
+    (dbModule.saveScreeningCase as any).mockResolvedValue("aadhaar-dedup-uuid-7777");
+
+    mockContextState.pipelineResult = {
+      ...validMockPipelineResult,
+      overallScore: 17,
+      verdict: "CLEAN",
+      docDetect: { documentType: "aadhaar", confidence: 0.96 },
+      mrz: { rawLines: [], documentNumber: null, applicability: "NOT_APPLICABLE", compositeValid: false },
+      validation: { summaryCritical: 0 },
+      risk: { score: 17, level: "LOW" as const },
+      riskAssessment: { compositeScore: 17, riskLevel: "LOW" as const },
+    };
+    mockContextState.processingRunId = "run-aadhaar-dedup-001";
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/screening"]}>
+          <ScreeningPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(dbModule.saveScreeningCase).toHaveBeenCalledTimes(1);
+    });
+
+    const saveButton = await screen.findByRole("button", { name: /Save Case & Open Review/i });
+    fireEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith(
+        "/cases/aadhaar-dedup-uuid-7777",
+        expect.objectContaining({
+          state: expect.objectContaining({ justSaved: true }),
+        })
+      );
+    });
+
+    // Clicking Save Case & Open Review must reuse the persisted case ID instead of inserting duplicates
+    expect(dbModule.saveScreeningCase).toHaveBeenCalledTimes(1);
+  });
 });
