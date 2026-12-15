@@ -127,4 +127,18 @@ describe("TRUSTGATE AI — 10 LIVE CREDENTIAL SPECIMENS & RESOLVER SUITE", () =>
     expect(items.length).toBe(20);
     expect(items[0].case_code).toBe("TG-NUM-25");
   });
+
+  it("SPEC-09: preserves live Supabase Storage signed HTTPS URLs instead of overwriting with /specimens/ manifest entries", () => {
+    const signedUrl =
+      "https://alpqjoebpzvllhjfbfqo.supabase.co/storage/v1/object/sign/screening-documents/cases/TG-MUBHFDNJ-E945F76B/documents/capture-1790009479137-817f830c-f20a-4205-954a-1c83218cf1a6.jpg?token=signed_jwt_token";
+    expect(resolveSpecimenUrl(signedUrl, "TG-MUBHFDNJ-E945F76B", "id")).toBe(signedUrl);
+
+    const legacyUrl =
+      "https://i8yy29ec.us-east.insforge.app/api/storage/buckets/screening-documents/capture-1790009479137-817f830c-f20a-4205-954a-1c83218cf1a6.jpg";
+    expect(resolveSpecimenUrl(legacyUrl, "TG-MUBHFDNJ-E945F76B", "id")).toMatch(/^\/specimens\/capture-/);
+
+    const unsignedAuthUrl =
+      "https://alpqjoebpzvllhjfbfqo.supabase.co/storage/v1/object/authenticated/screening-documents/cases/TG-MUBHFDNJ-E945F76B/documents/capture-1790009479137-817f830c-f20a-4205-954a-1c83218cf1a6.jpg";
+    expect(resolveSpecimenUrl(unsignedAuthUrl, "TG-MUBHFDNJ-E945F76B", "id")).not.toContain("/object/authenticated/");
+  });
 });

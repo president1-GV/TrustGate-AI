@@ -13,9 +13,10 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Separator } from "@/components/ui/Separator";
-import { listCasesForManagement, getUserScannedSpecimens, type CaseRow, type CaseStatus, type RiskLevel } from "@/lib/db";
+import { listCasesForManagement, getUserScannedSpecimens, sanitizeMediaUrl, type CaseRow, type CaseStatus, type RiskLevel } from "@/lib/db";
 import { subscribeToRealtimeTable } from "@/lib/supabase";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
+import { DocumentThumbnail } from "@/components/common/DocumentThumbnail";
 import { cn, formatDate, statusColor, riskColor } from "@/lib/utils";
 
 const RISK_FILTERS: { label: string; value: RiskLevel | "ALL" }[] = [
@@ -196,7 +197,9 @@ export function CasesPage() {
       existingCodes.add(c.case_code);
       existingIds.add(c.id);
 
-      const resolved = resolveSpecimenUrl(c.storage_url || c.image_url, c.case_code, c.document_type);
+      const resolved = isOfflineOrAirGap
+        ? resolveSpecimenUrl(c.storage_url || c.image_url, c.case_code, c.document_type)
+        : sanitizeMediaUrl(c.storage_url || c.image_url);
       list.push({
         ...c,
         storage_url: resolved,
@@ -422,16 +425,10 @@ export function CasesPage() {
                         >
                           <td className="px-5 py-2.5">
                             <Link to={`/cases/${c.id}`} className="inline-block relative group/thumb">
-                              <img
-                                src={c.image_url || resolveSpecimenUrl(c.storage_url || c.image_url, c.case_code, c.document_type)}
+                              <DocumentThumbnail
+                                src={c.image_url}
                                 alt={c.case_code}
-                                className="h-9 w-14 object-cover rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 shadow-2xs transition-transform duration-200 group-hover/thumb:scale-125 group-hover/thumb:z-20 group-hover/thumb:shadow-md"
-                                onError={(e) => {
-                                  const fallback = resolveSpecimenUrl(null, c.case_code, c.document_type);
-                                  if (e.currentTarget.src !== fallback && !e.currentTarget.src.endsWith(fallback)) {
-                                    e.currentTarget.src = fallback;
-                                  }
-                                }}
+                                className="h-9 w-14 rounded transition-transform duration-200 group-hover/thumb:scale-125 group-hover/thumb:z-20 group-hover/thumb:shadow-md"
                               />
                             </Link>
                           </td>

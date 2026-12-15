@@ -45,7 +45,13 @@ function isOfflineOrAirGap(): boolean {
   return offline || sim;
 }
 
-const DEAD_LEGACY_URL_MARKERS = [".insforge.app", ".insforge.site", "insforge.app/", "insforge.site/"];
+const DEAD_LEGACY_URL_MARKERS = [
+  ".insforge.app",
+  ".insforge.site",
+  "insforge.app/",
+  "insforge.site/",
+  "/storage/v1/object/authenticated/",
+];
 
 export function sanitizeMediaUrl(url: string | null | undefined): string | null {
   if (!url || typeof url !== "string") return null;

@@ -16,7 +16,8 @@ import {
   Code2,
   Layers,
 } from "lucide-react";
-import { listReports, type ReportRow } from "@/lib/db";
+import { listReports, sanitizeMediaUrl, type ReportRow } from "@/lib/db";
+import { DocumentThumbnail } from "@/components/common/DocumentThumbnail";
 import {
   Card,
   CardContent,
@@ -256,35 +257,28 @@ export function ReportsPage() {
                 <tbody className="divide-y divide-ink-border">
                   {filteredReports.map((report) => {
                     const c = report.cases;
+                    const offlineOrAirGap =
+                      (typeof navigator !== "undefined" && !navigator.onLine) ||
+                      (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
                     const rawUrl =
-                      report.storage_url ||
-                      c?.storage_url ||
-                      (report as any).image_url ||
-                      (c as any)?.image_url;
-                    const thumbUrl = resolveSpecimenUrl(rawUrl, c?.case_code, c?.document_type);
+                      sanitizeMediaUrl(report.storage_url) ||
+                      sanitizeMediaUrl(c?.storage_url) ||
+                      sanitizeMediaUrl((report as any).image_url) ||
+                      sanitizeMediaUrl((c as any)?.image_url);
+                    const thumbUrl = offlineOrAirGap
+                      ? resolveSpecimenUrl(rawUrl, c?.case_code, c?.document_type)
+                      : rawUrl;
                     return (
                       <tr
                         key={report.id}
                         className="hover:bg-ink-raised/40 transition-colors"
                       >
                         <td className="px-5 py-3">
-                          <div className="h-9 w-14 relative rounded-md border border-slate-700 bg-slate-950 overflow-hidden shadow-sm flex items-center justify-center">
-                            {thumbUrl ? (
-                              <img
-                                src={thumbUrl}
-                                alt={c?.case_code ?? "Specimen"}
-                                className="h-full w-full object-cover"
-                                loading="lazy"
-                                onError={(e) => {
-                                  (e.currentTarget as HTMLElement).style.display = "none";
-                                }}
-                              />
-                            ) : (
-                              <div className="flex items-center justify-center text-[10px] text-slate-500 font-mono">
-                                <FileText className="h-3.5 w-3.5 opacity-40" />
-                              </div>
-                            )}
-                          </div>
+                          <DocumentThumbnail
+                            src={thumbUrl}
+                            alt={c?.case_code ?? "Specimen"}
+                            className="h-9 w-14 rounded-md"
+                          />
                         </td>
                         <td className="px-5 py-3.5 font-mono text-xs text-signal-cyan font-bold">
                           {c?.case_code ?? "TG-CASE"}

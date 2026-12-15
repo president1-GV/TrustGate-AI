@@ -43,9 +43,11 @@ import {
   listCasesForDashboard,
   flushSyncQueue,
   syncLocalDbWithRemote,
+  sanitizeMediaUrl,
   type DashboardSummary,
   type CaseRow,
 } from "@/lib/db";
+import { DocumentThumbnail } from "@/components/common/DocumentThumbnail";
 
 function isDashboardAirGap(): boolean {
   const offline = typeof navigator !== "undefined" && !navigator.onLine;
@@ -378,11 +380,9 @@ export function DashboardPage() {
       existingCodes.add(c.case_code);
       existingIds.add(c.id);
 
-      const resolved = resolveSpecimenUrl(
-        c.storage_url || c.image_url,
-        c.case_code,
-        c.document_type
-      );
+      const resolved = isDashboardAirGap()
+        ? resolveSpecimenUrl(c.storage_url || c.image_url, c.case_code, c.document_type)
+        : sanitizeMediaUrl(c.storage_url || c.image_url);
       list.push({
         ...c,
         storage_url: resolved,
@@ -1287,11 +1287,13 @@ export function DashboardPage() {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                   {liveRecentCases.map((c: CaseRow) => {
                     const rc = c.risk_level ? riskColor(c.risk_level) : null;
-                    const photoUrl = resolveSpecimenUrl(
-                      c.storage_url || c.image_url,
-                      c.case_code,
-                      c.document_type
-                    );
+                    const photoUrl = isDashboardAirGap()
+                      ? resolveSpecimenUrl(
+                          c.storage_url || c.image_url,
+                          c.case_code,
+                          c.document_type
+                        )
+                      : sanitizeMediaUrl(c.storage_url || c.image_url);
                     return (
                       <tr
                         key={c.id}
@@ -1299,23 +1301,10 @@ export function DashboardPage() {
                       >
                         <td className="px-5 py-3">
                           <div className="relative group/thumb inline-block">
-                            <img
+                            <DocumentThumbnail
                               src={photoUrl}
                               alt={c.case_code}
-                              className="h-10 w-15 object-cover rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 shadow-2xs transition-transform duration-200 group-hover/thumb:scale-120 group-hover/thumb:z-20 group-hover/thumb:shadow-md"
-                              onError={(e) => {
-                                const fallback = resolveSpecimenUrl(
-                                  null,
-                                  c.case_code,
-                                  c.document_type
-                                );
-                                if (
-                                  e.currentTarget.src !== fallback &&
-                                  !e.currentTarget.src.endsWith(fallback)
-                                ) {
-                                  e.currentTarget.src = fallback;
-                                }
-                              }}
+                              className="h-10 w-15 rounded-md transition-transform duration-200 group-hover/thumb:scale-120 group-hover/thumb:z-20 group-hover/thumb:shadow-md"
                             />
                           </div>
                         </td>

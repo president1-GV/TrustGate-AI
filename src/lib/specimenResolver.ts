@@ -145,6 +145,19 @@ export function resolveSpecimenUrl(
     return rawUrlOrKey;
   }
 
+  // 1b. Live signed / HTTPS URLs (excluding dead legacy hosts & unsigned /object/authenticated/ links) resolve directly
+  if (rawUrlOrKey && /^https?:\/\//i.test(rawUrlOrKey.trim())) {
+    const trimmed = rawUrlOrKey.trim();
+    const lower = trimmed.toLowerCase();
+    const isLegacyOrUnsigned =
+      lower.includes(".insforge.app") ||
+      lower.includes(".insforge.site") ||
+      lower.includes("/storage/v1/object/authenticated/");
+    if (!isLegacyOrUnsigned) {
+      return trimmed;
+    }
+  }
+
   // 2. Check if we have an authoritative persistent data URL cached in localStorage/sessionStorage
   if (typeof window !== "undefined") {
     try {
