@@ -60,20 +60,29 @@ function ToggleSwitch({
   onChange,
   label,
   description,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
   description?: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-start justify-between gap-4 py-3 border-b border-ink-border/60 last:border-none">
       <div
-        className="flex-1 cursor-pointer select-none"
-        onClick={() => onChange(!checked)}
+        className={cn("flex-1 select-none", disabled ? "cursor-not-allowed opacity-70" : "cursor-pointer")}
+        onClick={() => {
+          if (!disabled) onChange(!checked);
+        }}
       >
         <div className="text-sm font-medium text-slate-200 hover:text-white transition-colors">
           {label}
+          {disabled && (
+            <span className="ml-2 inline-flex items-center rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Locked
+            </span>
+          )}
         </div>
         {description && (
           <div className="text-xs text-slate-500 mt-0.5 leading-relaxed">
@@ -85,9 +94,14 @@ function ToggleSwitch({
         type="button"
         role="switch"
         aria-checked={checked}
-        onClick={() => onChange(!checked)}
+        aria-disabled={disabled || undefined}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) onChange(!checked);
+        }}
         className={cn(
-          "relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-signal-blue/50 flex-shrink-0 cursor-pointer",
+          "relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-signal-blue/50 flex-shrink-0",
+          disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
           checked ? "bg-signal-blue" : "bg-slate-700 hover:bg-slate-600"
         )}
       >
@@ -933,12 +947,14 @@ export function SettingsPage() {
                   <div className="space-y-0">
                     <ToggleSwitch
                       checked={true}
+                      disabled
                       onChange={() => {}}
                       label="Persist Session"
                       description="Stay signed in across browser restarts while active. Managed by Supabase Auth."
                     />
                     <ToggleSwitch
                       checked={true}
+                      disabled
                       onChange={() => {}}
                       label="Auto-refresh Token"
                       description="Automatically renew security tokens before expiry."

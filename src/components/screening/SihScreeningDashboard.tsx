@@ -26,6 +26,7 @@ import {
   FileBadge,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -33,7 +34,7 @@ import { useAuthStore } from "@/store/auth";
 import { resolveUserBatchId } from "@/lib/personaBadges";
 import { cn } from "@/lib/utils";
 import { supabase, ensureAuthenticatedClient, fetchSecureBlobUrl } from "@/lib/supabase";
-import { saveReport, fetchLiveAuditLogs, fetchCaseDetails, type CaseDetailBundle } from "@/lib/db";
+import { saveReport, saveScreeningCase, updateCaseStatus, isOfflineOrAirGap, fetchLiveAuditLogs, fetchCaseDetails, type CaseDetailBundle, type CaseStatus } from "@/lib/db";
 import { verifyWithMidvLlm, type MidvVerificationResult } from "@/lib/midvService";
 import { useScreeningContext } from "@/providers/ScreeningContext";
 import { useRealtimeScreeningEvents } from "@/hooks/useRealtimeScreeningEvents";
@@ -351,7 +352,9 @@ const MOCK_GATEWAY_SCENARIOS = [
 ];
 
 export function SihScreeningDashboard() {
+  const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const canClearanceApprove = user?.role === "supervisor" || user?.role === "admin";
   const officerId = user?.badgeId || user?.batchId || resolveUserBatchId(user);
 
   const {
@@ -562,6 +565,22 @@ export function SihScreeningDashboard() {
 
   // Database Connection Status
   const [dbSavedNotice, setDbSavedNotice] = React.useState<string | null>(null);
+  const [dbErrorNotice, setDbErrorNotice] = React.useState<string | null>(null);
+  const [savingDecision, setSavingDecision] = React.useState(false);
+  const [savingReportDb, setSavingReportDb] = React.useState(false);
+
+  const isUuid = React.useCallback(
+    (v?: string | null): v is string =>
+      Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)),
+    []
+  );
+
+  const targetCaseUuid = React.useMemo(() => {
+    if (isUuid(selectedDbCaseId)) return selectedDbCaseId;
+    if (isUuid(activeRealCaseBundle?.row?.id)) return activeRealCaseBundle.row.id;
+    if (isUuid(ctxCaseId)) return ctxCaseId;
+    return null;
+  }, [selectedDbCaseId, activeRealCaseBundle, ctxCaseId, isUuid]);
 
   // Session & Audit
   const [sessionClock, setSessionClock] = React.useState<string>("");
@@ -663,11 +682,11 @@ export function SihScreeningDashboard() {
         const tamperProb = rawTamper > 1 ? rawTamper / 1000 : rawTamper;
 
         const faceData = doc?.face;
-        const rawSim = faceData?.similarity ?? (bundle.row.risk_score && bundle.row.risk_score > 60 ? 42 : 88);
-        const faceSim = rawSim > 100 ? Math.round(rawSim / 100) : rawSim;
-        const faceDetected = faceData?.detected ?? true;
-
-        const isHigh = (bundle.row.risk_score ?? 0) > 60;
+        const rawSim = faceData?.similarity ?? null;
+        const faceSim =
+          rawSim === null ? null : rawSim > 100 ? Math.round(rawSim / 100) : rawSim;
+        const faceDetected = Boolean(faceData?.detected);
+        const hasStoredFaceSignals = faceDetected && faceSim !== null;
 
         const payload = {
           case_code: bundle.row.case_code,
@@ -679,24 +698,24 @@ export function SihScreeningDashboard() {
             probability: tamperProb,
             regions: doc?.tampering?.regions || [],
           },
-          face: {
-            detected: faceDetected,
-            quality: faceData?.quality ?? 88,
-            corneal_delta: isHigh ? 8.4 : 2.1,
-            landmark_asymmetry: isHigh ? 7.2 : 2.8,
-            liveness: faceSim > 70 ? 0.94 : 0.42,
-          },
-          metrics: {
-            boundary_gradient_delta: isHigh ? 8.4 : 3.1,
-            corneal_reflection_angle_delta: isHigh ? 9.2 : 4.0,
-            spectral_energy_ratio: isHigh ? 1.45 : 1.02,
-            landmark_asymmetry_index: isHigh ? 7.6 : 2.5,
-            compression_rate_discrepancy: isHigh ? 0.18 : 0.04,
-            liveness_micro_motion: faceSim > 70 ? 0.94 : 0.42,
-          },
-          document_hash: doc?.document_hash || `SHA256-${bundle.row.id.replace(/-/g, "").substring(0, 16)}`,
+          face: hasStoredFaceSignals
+            ? {
+                detected: true,
+                quality: faceData?.quality ?? undefined,
+                liveness: faceSim > 70 ? 0.94 : 0.42,
+              }
+            : {
+                detected: faceDetected,
+                quality: faceData?.quality ?? undefined,
+              },
+          metrics: hasStoredFaceSignals
+            ? {
+                liveness_micro_motion: faceSim > 70 ? 0.94 : 0.42,
+              }
+            : {},
+          document_hash: doc?.document_hash || undefined,
           document_id: doc?.id || bundle.row.id,
-          processing_run_id: doc?.processing_run_id || `RUN-${bundle.row.case_code}`,
+          processing_run_id: doc?.processing_run_id || undefined,
         };
 
         const result = await verifyWithMidvLlm(payload);
@@ -1728,7 +1747,19 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
 
   // Handle Officer Decision with Live Database Sync
   const handleDecision = async (decision: "approved" | "secondary" | "escalated") => {
-    const logText = `Officer Decision: ${decision.toUpperCase()} on Case ${currentCaseId} (Risk: ${compositeRisk ?? 0}/100)`;
+    if (savingDecision) return;
+    setDbErrorNotice(null);
+    setDbSavedNotice(null);
+
+    if (decision === "approved" && !canClearanceApprove) {
+      setDbErrorNotice(
+        "Authorization denied: Approving border clearance requires Supervisor or Administrator role."
+      );
+      return;
+    }
+
+    const activeRisk = effectiveCompositeRisk ?? compositeRisk ?? 0;
+    const logText = `Officer Decision: ${decision.toUpperCase()} on Case ${currentCaseId} (Risk: ${activeRisk}/100)`;
     addLog(logText, `DECISION_${decision.toUpperCase()}`);
 
     if (decision === "secondary" || decision === "escalated") {
@@ -1736,7 +1767,7 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
         {
           id: currentCaseId,
           subject: scenario.title,
-          risk: compositeRisk ?? 0,
+          risk: activeRisk,
           level: decision,
           reason: scenario.failureDiagnosis?.rootCause || "Referred for secondary biometric & manual inspection",
           time: new Date().toLocaleTimeString(),
@@ -1747,12 +1778,69 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
       setReviewQueue((prev) => prev.filter((q) => q.id !== currentCaseId));
     }
 
-    // Persist decision into live Supabase PostgreSQL database with verified actor_id
+    const decisionPatch: {
+      status: CaseStatus;
+      officer_decision: "CLEARED" | "FLAGGED" | "ESCALATED" | "SECONDARY_VERIFICATION";
+      review_status: "OPEN" | "IN_REVIEW" | "COMPLETED";
+      decision_timestamp: string;
+    } =
+      decision === "approved"
+        ? {
+            status: "CLEARED",
+            officer_decision: "CLEARED",
+            review_status: "COMPLETED",
+            decision_timestamp: new Date().toISOString(),
+          }
+        : decision === "secondary"
+          ? {
+              status: "UNDER_REVIEW",
+              officer_decision: "SECONDARY_VERIFICATION",
+              review_status: "IN_REVIEW",
+              decision_timestamp: new Date().toISOString(),
+            }
+          : {
+              status: "ESCALATED",
+              officer_decision: "ESCALATED",
+              review_status: "IN_REVIEW",
+              decision_timestamp: new Date().toISOString(),
+            };
+
+    setSavingDecision(true);
     try {
-      const { data: userRes } = await supabase.auth.getUser();
-      const actorIdVal = userRes?.user?.id;
-      if (actorIdVal) {
-        await supabase.from("audit_logs").insert([
+      let actorIdVal = user?.id ?? null;
+      if (!isOfflineOrAirGap() && !isUuid(actorIdVal)) {
+        const { data: userRes } = await supabase.auth.getUser();
+        actorIdVal = userRes?.user?.id ?? null;
+      }
+
+      if (targetCaseUuid && actorIdVal) {
+        await updateCaseStatus({
+          caseId: targetCaseUuid,
+          patch: decisionPatch,
+          auditAction: `OFFICER_${decision.toUpperCase()}`,
+          eventType: `border.checkpoint.${decision}`,
+          actorId: actorIdVal,
+          auditMetadata: {
+            caseCode: currentCaseId,
+            riskScore: activeRisk,
+            officerId,
+            station: "Indo-Nepal ICP Raxaul SSB Station",
+            documentType: docType,
+            scenario: scenario.title,
+          },
+        });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["cases"] }),
+          queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+          queryClient.invalidateQueries({ queryKey: ["audit"] }),
+          queryClient.invalidateQueries({ queryKey: ["case", targetCaseUuid] }),
+        ]);
+        if (!isOfflineOrAirGap()) {
+          void loadCaseAndRunLlm(targetCaseUuid);
+        }
+        setDbSavedNotice(`Decision (${decision.toUpperCase()}) persisted to database for case ${currentCaseId}`);
+      } else if (actorIdVal && isUuid(actorIdVal) && !isOfflineOrAirGap()) {
+        const { error: auditErr } = await supabase.from("audit_logs").insert([
           {
             actor_id: actorIdVal,
             action: `OFFICER_${decision.toUpperCase()}`,
@@ -1760,7 +1848,7 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
             result: "SUCCESS",
             metadata: {
               caseCode: currentCaseId,
-              riskScore: compositeRisk,
+              riskScore: activeRisk,
               officerId,
               station: "Indo-Nepal ICP Raxaul SSB Station",
               documentType: docType,
@@ -1768,11 +1856,19 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
             },
           },
         ]);
+        if (auditErr) throw auditErr;
+        await queryClient.invalidateQueries({ queryKey: ["audit"] });
+        setDbSavedNotice(`Checkpoint audit event recorded for ${currentCaseId} (select or save a DB case to update case status).`);
+      } else {
+        setDbSavedNotice(`Recorded checkpoint decision (${decision.toUpperCase()}) in active session queue for ${currentCaseId}.`);
       }
-      setDbSavedNotice(`Saved decision to PostgreSQL database for case ${currentCaseId}`);
       setTimeout(() => setDbSavedNotice(null), 4000);
     } catch (err) {
-      console.warn("[TrustGate] DB decision log note:", err);
+      const msg = err instanceof Error ? err.message : "Failed to save decision to PostgreSQL.";
+      console.warn("[TrustGate] DB decision persistence error:", err);
+      setDbErrorNotice(msg);
+    } finally {
+      setSavingDecision(false);
     }
   };
 
@@ -2039,7 +2135,19 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
             <span>{dbSavedNotice}</span>
           </div>
-          <button onClick={() => setDbSavedNotice(null)} className="text-emerald-400 hover:text-white">
+          <button type="button" onClick={() => setDbSavedNotice(null)} className="text-emerald-400 hover:text-white" aria-label="Dismiss saved notice">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {dbErrorNotice && (
+        <div role="alert" className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200 flex items-center justify-between animate-fadeIn">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+            <span>{dbErrorNotice}</span>
+          </div>
+          <button type="button" onClick={() => setDbErrorNotice(null)} className="text-rose-300 hover:text-white" aria-label="Dismiss error notice">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -3469,26 +3577,35 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
                   <div className="grid grid-cols-3 gap-2">
                     <Button
                       size="sm"
+                      disabled={!canClearanceApprove || savingDecision}
+                      title={!canClearanceApprove ? "Requires Supervisor or Administrator role" : "Approve border clearance"}
                       onClick={() => handleDecision("approved")}
-                      className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                      className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
                     </Button>
                     <Button
                       size="sm"
+                      disabled={savingDecision}
                       onClick={() => handleDecision("secondary")}
-                      className="bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+                      className="bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-semibold"
                     >
                       <AlertTriangle className="h-3.5 w-3.5 mr-1" /> Secondary
                     </Button>
                     <Button
                       size="sm"
+                      disabled={savingDecision}
                       onClick={() => handleDecision("escalated")}
-                      className="bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold"
+                      className="bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-semibold"
                     >
                       <XCircle className="h-3.5 w-3.5 mr-1" /> Escalate
                     </Button>
                   </div>
+                  {!canClearanceApprove && (
+                    <div className="text-[11px] text-amber-300/90 mt-1">
+                      Final Approve clearance is restricted to Supervisor or Administrator roles.
+                    </div>
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -3654,7 +3771,10 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
               <div className="text-right">
                 <Badge variant={effectiveVerdict.badge} className="text-xs px-3 py-1 font-bold">{effectiveVerdict.text}</Badge>
                 <div className="text-[10px] text-slate-400 mt-1 font-mono">
-                  Cryptographic SHA-256: 8a0f9b33e24...
+                  Cryptographic SHA-256:{" "}
+                  {(ctxDocHash || activeRealCaseBundle?.documents?.[0]?.document_hash)
+                    ? `${(ctxDocHash || activeRealCaseBundle?.documents?.[0]?.document_hash || "").slice(0, 14)}...`
+                    : "PENDING_HASH"}
                 </div>
               </div>
             </div>
@@ -3724,30 +3844,78 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
               </Button>
               <Button
                 size="sm"
+                disabled={savingReportDb}
                 onClick={async () => {
+                  setSavingReportDb(true);
+                  setDbErrorNotice(null);
                   try {
+                    const actorUuid = isUuid(user?.id)
+                      ? user.id
+                      : (!isOfflineOrAirGap()
+                          ? (await supabase.auth.getUser()).data?.user?.id ?? null
+                          : null);
+
+                    let reportCaseUuid = targetCaseUuid;
+                    if (!reportCaseUuid && ctxPipelineResult && isUuid(actorUuid)) {
+                      reportCaseUuid = await saveScreeningCase({
+                        userId: actorUuid,
+                        caseCode: currentCaseId,
+                        result: ctxPipelineResult,
+                        isDemo: false,
+                      });
+                      setSelectedDbCaseId(reportCaseUuid);
+                    }
+
+                    if (!reportCaseUuid && !isOfflineOrAirGap()) {
+                      throw new Error(
+                        "Select a persisted database case or screen a live document before saving a report to PostgreSQL."
+                      );
+                    }
+
+                    const effectiveDocHash =
+                      ctxDocHash || activeRealCaseBundle?.documents?.[0]?.document_hash || null;
+
                     await saveReport({
-                      caseId: currentCaseId,
-                      generatedBy: officerId,
+                      caseId: reportCaseUuid || currentCaseId,
+                      generatedBy: actorUuid || officerId,
                       format: "json",
                       payload: {
                         caseCode: currentCaseId,
-                        riskScore: compositeRisk,
-                        verdict: verdict.text,
-                        fields: scenario.fields,
+                        documentHash: effectiveDocHash,
+                        riskScore: effectiveCompositeRisk ?? compositeRisk,
+                        verdict: effectiveVerdict.text,
+                        fields: effectiveFields,
                         diagnostics: scenario.failureDiagnosis,
                         officerId,
                       },
                     });
+
+                    await Promise.all([
+                      queryClient.invalidateQueries({ queryKey: ["reports"] }),
+                      queryClient.invalidateQueries({ queryKey: ["cases"] }),
+                      queryClient.invalidateQueries({ queryKey: ["audit"] }),
+                      ...(reportCaseUuid
+                        ? [queryClient.invalidateQueries({ queryKey: ["case", reportCaseUuid] })]
+                        : []),
+                    ]);
+
                     setDbSavedNotice(`Report persisted to live PostgreSQL reports table for case ${currentCaseId}`);
+                    setTimeout(() => setDbSavedNotice(null), 5000);
                     setReportModalOpen(false);
                   } catch (err) {
+                    const msg =
+                      err instanceof Error
+                        ? err.message
+                        : "Failed to persist report to PostgreSQL.";
+                    setDbErrorNotice(msg);
                     setReportModalOpen(false);
+                  } finally {
+                    setSavingReportDb(false);
                   }
                 }}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold"
               >
-                <Database className="h-3.5 w-3.5 mr-1.5" /> Save to Database
+                <Database className="h-3.5 w-3.5 mr-1.5" /> {savingReportDb ? "Saving..." : "Save to Database"}
               </Button>
             </div>
           </div>

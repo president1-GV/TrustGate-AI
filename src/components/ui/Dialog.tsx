@@ -3,6 +3,8 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 
+const DialogContext = React.createContext<(() => void) | null>(null);
+
 export interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -10,6 +12,7 @@ export interface DialogProps {
 }
 
 function Dialog({ open, onOpenChange, children }: DialogProps) {
+  const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
   React.useEffect(() => {
     if (!open) return;
     function handleKey(e: KeyboardEvent) {
@@ -32,7 +35,7 @@ function Dialog({ open, onOpenChange, children }: DialogProps) {
         onClick={() => onOpenChange(false)}
       />
       <div className="relative z-10 w-full max-w-lg mx-4">
-        {children}
+        <DialogContext.Provider value={close}>{children}</DialogContext.Provider>
       </div>
     </div>
   );
@@ -44,6 +47,7 @@ export interface DialogContentProps extends React.HTMLAttributes<HTMLDivElement>
 
 const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
   ({ className, showClose = true, children, ...props }, ref) => {
+    const closeDialog = React.useContext(DialogContext);
     return (
       <div
         ref={ref}
@@ -55,8 +59,11 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
       >
         {showClose && (
           <Button
+            type="button"
             variant="ghost"
             size="sm"
+            aria-label="Close dialog"
+            onClick={() => closeDialog?.()}
             className="absolute right-4 top-4 h-8 w-8 p-0 text-slate-400 hover:text-white"
           >
             <X className="h-4 w-4" />

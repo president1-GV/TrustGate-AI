@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Search, Filter, CalendarDays, Eye, Plus, Loader2, AlertTriangle, RefreshCw } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Card,
@@ -38,13 +38,20 @@ const STATUS_FILTERS: { label: string; value: CaseStatus | "ALL" }[] = [
 ];
 
 export function CasesPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlQuery = searchParams.get("q") ?? "";
   const [riskFilter, setRiskFilter] = React.useState<RiskLevel | "ALL">("ALL");
   const [statusFilter, setStatusFilter] = React.useState<CaseStatus | "ALL">("ALL");
-  const [search, setSearch] = React.useState("");
-  const [searchDebounced, setSearchDebounced] = React.useState("");
+  const [search, setSearch] = React.useState(urlQuery);
+  const [searchDebounced, setSearchDebounced] = React.useState(urlQuery);
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
   const [syncTick, setSyncTick] = React.useState(0);
+
+  React.useEffect(() => {
+    setSearch(urlQuery);
+    setSearchDebounced(urlQuery);
+  }, [urlQuery]);
 
   React.useEffect(() => {
     const t = setTimeout(() => setSearchDebounced(search), 380);
@@ -216,8 +223,14 @@ export function CasesPage() {
     setRiskFilter("ALL");
     setStatusFilter("ALL");
     setSearch("");
+    setSearchDebounced("");
     setDateFrom("");
     setDateTo("");
+    if (searchParams.has("q")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("q");
+      setSearchParams(next, { replace: true });
+    }
   }
 
   return (

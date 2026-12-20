@@ -193,6 +193,7 @@ export function DatasetsPage() {
     liveness_micro_motion: 0.94,
   });
   const [sandboxResult, setSandboxResult] = React.useState<NeuralClassificationResult | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
 
   const loadModelStatus = React.useCallback(async () => {
     try {
@@ -394,12 +395,14 @@ export function DatasetsPage() {
 
   const onRunBenchmark = async () => {
     setBenchmarkRunning(true);
+    setActionError(null);
     try {
       const res = await runMidvBenchmark();
       setBenchmarkResult(res);
       setActiveTab("benchmark");
     } catch (e) {
       console.error(e);
+      setActionError(e instanceof Error ? e.message : "Failed to run MIDV-2020 benchmark.");
     } finally {
       setBenchmarkRunning(false);
     }
@@ -407,12 +410,14 @@ export function DatasetsPage() {
 
   const onRunFaceForensicsBenchmark = async () => {
     setFfBenchmarkRunning(true);
+    setActionError(null);
     try {
       const res = await runFaceForensicsBenchmark();
       setFfBenchmarkResult(res);
       setActiveTab("faceforensics");
     } catch (e) {
       console.error(e);
+      setActionError(e instanceof Error ? e.message : "Failed to run FaceForensics++ benchmark.");
     } finally {
       setFfBenchmarkRunning(false);
     }
@@ -422,6 +427,7 @@ export function DatasetsPage() {
     setTestingArchetypeId(arc.id);
     setArchetypeTestResult(null);
     setTestedSampleMeta(null);
+    setActionError(null);
     try {
       // Check for authentic verified benchmark specimen (L3i Univ. of La Rochelle MIDV-2020)
       const authenticSample = await getAuthenticArchetypeSample(arc.id);
@@ -470,6 +476,7 @@ export function DatasetsPage() {
       setArchetypeTestResult(res);
     } catch (e) {
       console.error(e);
+      setActionError(e instanceof Error ? e.message : "Failed to verify document archetype.");
     } finally {
       setTestingArchetypeId(null);
     }
@@ -479,11 +486,13 @@ export function DatasetsPage() {
     setTestingRealtimeId(liveCase.id);
     setSelectedLiveCase(liveCase);
     setRealtimeTestResult(null);
+    setActionError(null);
     try {
       const res = await verifyRealtimeCase(liveCase);
       setRealtimeTestResult(res);
     } catch (e) {
       console.error(e);
+      setActionError(e instanceof Error ? e.message : "Failed to evaluate live database case.");
     } finally {
       setTestingRealtimeId(null);
     }
@@ -565,6 +574,18 @@ export function DatasetsPage() {
           </a>
         </div>
       </div>
+
+      {actionError && (
+        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button type="button" onClick={() => setActionError(null)} className="text-rose-300 hover:text-white underline text-[11px]">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Dataset Attribution Callout */}
       <div className="rounded-xl border border-signal-cyan/30 bg-signal-cyan/5 p-4 flex items-start gap-3">
