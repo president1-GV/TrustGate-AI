@@ -496,7 +496,9 @@ export function ExtractionPanel({
                 <div className="bg-slate-900/40 border border-slate-800 rounded-lg p-2.5">
                   <span className="text-[10px] uppercase font-mono text-slate-400 block">Query Doc Number</span>
                   <span className="text-xs font-mono font-bold text-white mt-0.5 block truncate">
-                    {databaseResult?.documentNumber || docNum}
+                    {databaseResult?.documentNumber
+                      ? maskIdentifier("DOCUMENT_NUMBER", databaseResult.documentNumber, result.docDetect.documentType)
+                      : docNum}
                   </span>
                 </div>
                 <div className="bg-slate-900/40 border border-slate-800 rounded-lg p-2.5">

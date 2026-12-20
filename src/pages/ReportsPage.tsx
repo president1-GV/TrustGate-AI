@@ -34,6 +34,7 @@ import { RealtimeDigitalSignature } from "@/components/common/RealtimeDigitalSig
 import { ForensicSpecimenCard } from "@/components/common/ForensicSpecimenCard";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
 import { subscribeToRealtimeTable } from "@/lib/supabase";
+import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 
 export function ReportsPage() {
   const [searchParams] = useSearchParams();
@@ -366,10 +367,13 @@ export function ReportsPage() {
           repDoc?.mrz?.document_number ||
           repDoc?.mrz?.documentNumber ||
           repOcr.find((f: any) => f.fieldName === "DOCUMENT_NUMBER" || f.field_name === "DOCUMENT_NUMBER")?.fieldValue;
-        const docNum =
+        const rawChosenDocNum =
           (rawDocNum && !/^(SIGNATURE|BEARER|TITULAIRE|TITULAR|PASSPORT)$/i.test(rawDocNum) ? rawDocNum : null) ||
           repDoc?.mrz?.document_number ||
           selectedReport.cases?.case_code;
+        const docNum = rawChosenDocNum
+          ? maskIdentifier("DOCUMENT_NUMBER", rawChosenDocNum, selectedReport.cases?.document_type)
+          : selectedReport.cases?.case_code;
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto print-keep print-modal-backdrop">

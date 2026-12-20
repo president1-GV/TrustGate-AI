@@ -59,6 +59,7 @@ import { Textarea } from "@/components/ui/Textarea";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/Alert";
 import { DocumentViewer } from "@/components/screening/DocumentViewer";
 import { createDocumentProvenance } from "@/lib/provenance";
+import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 import { fetchSecureBlobUrl } from "@/lib/supabase";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
 import { validateRiskOverrideRequest } from "@/lib/security";
@@ -669,10 +670,13 @@ export function CaseDetailPage() {
     /^(SIGNATURE|BEARER|TITULAIRE|TITULAR|PASSPORT|DOCUMENT|OFFICIAL|AUTHORITY|GOVERNMENT)$/i.test(
       rawOcrDocNum
     );
-  const effectiveDocNum =
+  const rawEffectiveDocNum =
     (!isBogusDocNum ? rawOcrDocNum : null) ??
     doc?.mrz?.document_number ??
-    "—";
+    null;
+  const effectiveDocNum = rawEffectiveDocNum
+    ? maskIdentifier("DOCUMENT_NUMBER", rawEffectiveDocNum, doc?.document_type)
+    : "—";
 
   // Authoritative Nationality / Country
   const rawOcrNat = fieldByName(ocrFields, "NATIONALITY");
@@ -1168,7 +1172,11 @@ export function CaseDetailPage() {
                               {f.fieldName}
                             </td>
                             <td className="py-2.5 pr-3 text-slate-100">
-                              {f.fieldValue ?? <span className="text-slate-600">—</span>}
+                              {f.fieldValue ? (
+                                maskIdentifier(f.fieldName, f.fieldValue, doc?.document_type)
+                              ) : (
+                                <span className="text-slate-600">—</span>
+                              )}
                             </td>
                             <td className="py-2.5 pr-3">
                               <div className="flex items-center gap-2">
@@ -1259,7 +1267,9 @@ export function CaseDetailPage() {
                     <Section title="MRZ Fields">
                       <Field label="Format">{doc.mrz.format ?? "—"}</Field>
                       <Field label="Document Number">
-                        {doc.mrz.document_number ?? "—"}
+                        {doc.mrz.document_number
+                          ? maskIdentifier("DOCUMENT_NUMBER", doc.mrz.document_number, doc?.document_type)
+                          : "—"}
                       </Field>
                       <Field label="Date of Birth">
                         {doc.mrz.date_of_birth ?? "—"}
@@ -1301,11 +1311,11 @@ export function CaseDetailPage() {
                               <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
                                 <div className="rounded-md bg-ink-card/60 border border-ink-border p-2">
                                   <div className="text-[9px] text-slate-500 uppercase tracking-wide mb-0.5">OCR</div>
-                                  <div className="text-slate-200">{o ?? "—"}</div>
+                                  <div className="text-slate-200">{o ? maskIdentifier(fn, String(o), doc?.document_type) : "—"}</div>
                                 </div>
                                 <div className="rounded-md bg-ink-card/60 border border-ink-border p-2">
                                   <div className="text-[9px] text-slate-500 uppercase tracking-wide mb-0.5">MRZ</div>
-                                  <div className="text-slate-200">{m ?? "—"}</div>
+                                  <div className="text-slate-200">{m ? maskIdentifier(fn, String(m), doc?.document_type) : "—"}</div>
                                 </div>
                               </div>
                             </div>

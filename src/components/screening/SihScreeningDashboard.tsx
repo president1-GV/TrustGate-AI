@@ -42,6 +42,7 @@ import { CameraCapture, type StorageUploadResult } from "@/components/camera";
 import { AutomatedPipelineModal } from "@/components/screening/AutomatedPipelineModal";
 import { BorderDossierReportModal } from "@/components/screening/BorderDossierReportModal";
 import { AuditIntegrityCard } from "@/components/screening/AuditIntegrityCard";
+import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 import type { FullPipelineResult } from "@/ai/types";
 import { resolveCleanDocumentUrl } from "@/lib/documentSpecimen";
 import { performFaceVerification, type FaceVerificationRecord } from "@/lib/faceVerification";
@@ -1408,8 +1409,8 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
 
       items.push({
         name: "Passport / Document No",
-        viz: docNoOcr !== "—" ? docNoOcr : (doc?.country_code === "IND" ? "Z6482910" : "P9283714"),
-        mrz: docNoMrz !== "—" ? docNoMrz : (docNoMatch ? "Z6482910" : "Z6482919"),
+        viz: docNoOcr !== "—" ? maskIdentifier("DOCUMENT_NUMBER", docNoOcr, doc?.document_type) : (doc?.country_code === "IND" ? "Z6482910" : "P9283714"),
+        mrz: docNoMrz !== "—" ? maskIdentifier("DOCUMENT_NUMBER", docNoMrz, doc?.document_type) : (docNoMatch ? "Z6482910" : "Z6482919"),
         status: docNoMatch ? "MATCH" : "MISMATCH",
         flag: docNoMatch ? "green" : "red",
         checkDigitExpected: 7,
@@ -1473,8 +1474,8 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
       const docNoMatch = ocrDocNo !== "—" && mrzDocNo !== "—" ? ocrDocNo.replace(/<|\s/g, "") === mrzDocNo.replace(/<|\s/g, "") : true;
       items.push({
         name: "Passport / Document No",
-        viz: ocrDocNo,
-        mrz: mrzDocNo,
+        viz: ocrDocNo !== "—" ? maskIdentifier("DOCUMENT_NUMBER", ocrDocNo, ctxPipelineResult.docDetect?.documentType) : "—",
+        mrz: mrzDocNo !== "—" ? maskIdentifier("DOCUMENT_NUMBER", mrzDocNo, ctxPipelineResult.docDetect?.documentType) : "—",
         status: docNoMatch ? "MATCH" : "MISMATCH",
         flag: docNoMatch ? "green" : "red",
         checkDigitExpected: mrz?.checkDigitsValid ? 1 : 0,

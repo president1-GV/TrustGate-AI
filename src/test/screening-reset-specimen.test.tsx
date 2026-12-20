@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
 import { DocumentViewer } from "@/components/screening/DocumentViewer";
+import { ExtractionPanel } from "@/components/screening/ExtractionPanel";
+import type { FullPipelineResult } from "@/ai/types";
 
 describe("Screening Workspace & Reset Option Verification", () => {
   it("resolveSpecimenUrl returns empty string when no document, case, or type is provided", () => {
@@ -99,5 +101,64 @@ describe("Screening Workspace & Reset Option Verification", () => {
 
     expect(screen.queryAllByRole("img").length).toBe(0);
     expect(screen.getByText(/BORDER INSPECTION SCANNER/i)).toBeInTheDocument();
+  });
+
+  it("DocumentViewer & ExtractionPanel mask 12-digit Aadhaar IDs in OCR overlay and database lookup panel", () => {
+    const rawNum = "7208 5852 3813";
+    const ocrFields = [
+      {
+        fieldName: "DOCUMENT_NUMBER",
+        fieldValue: rawNum,
+        confidence: 0.94,
+        boundingBox: { x: 100, y: 120, w: 300, h: 40 },
+        source: "ocr" as const,
+      },
+    ];
+    const viewerView = render(
+      <DocumentViewer
+        imageUrl="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        ocrFields={ocrFields}
+        documentType="aadhaar"
+      />
+    );
+    expect(viewerView.container.textContent).toContain("XXXX XXXX 3813");
+    expect(viewerView.container.textContent).not.toContain(rawNum);
+    viewerView.unmount();
+
+    const pipeRes: FullPipelineResult = {
+      imageQuality: { score: 82, blur: 10, brightness: 120, contrast: 75, resolutionScore: 80, glare: 5, grade: "GOOD" },
+      docDetect: { documentType: "aadhaar", confidence: 0.94 },
+      ocr: { provider: "tesseract.js", rawText: "", overallConfidence: 0.94, fields: ocrFields },
+      mrz: { present: false, applicability: "NOT_APPLICABLE", status: "NOT_APPLICABLE", rawLines: [], mismatches: [] },
+      validation: { issues: [], summaryPass: 3, summaryWarn: 0, summaryHigh: 0, summaryCritical: 0, status: "PASS" },
+      tampering: { probability: 0, confidence: 85, severity: "NONE", regions: [], verdict: "NO_ANOMALY_DETECTED" },
+      face: { detected: true, quality: 80 },
+      identity: { score: 90, perField: [] },
+      risk: { score: 17, level: "LOW", recommendedAction: "Clearance approved.", engineVersion: "2.1.0", factors: [] },
+      findings: [],
+      modules: [],
+      startedAt: Date.now(),
+      finishedAt: Date.now(),
+      totalMs: 100,
+    };
+
+    render(
+      <ExtractionPanel
+        result={pipeRes}
+        databaseResult={{
+          checked: true,
+          matchFound: false,
+          watchlistHit: false,
+          watchlistReason: null,
+          previousCasesCount: 0,
+          status: "NO_RECORD_FOUND",
+          recommendedAction: "AUTO_CLEAR",
+          documentNumber: rawNum,
+          fullName: "Test Specimen Citizen",
+        }}
+      />
+    );
+    expect(screen.getAllByText(/XXXX XXXX 3813/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain(rawNum);
   });
 });

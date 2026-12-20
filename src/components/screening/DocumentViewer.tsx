@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { sanitizeMediaUrl, isOfflineOrAirGap } from "@/lib/db";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
+import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 import type { BBox, TamperingRegion, FaceResult, OcrField, DocumentProvenance } from "@/ai/types";
 
 export type ViewerLayerId =
@@ -45,6 +46,7 @@ export interface DocumentViewerProps {
   face?: FaceResult | null;
   annotations?: { label: string; bbox?: BBox; tone?: "warn" | "bad" | "good" }[];
   provenance?: DocumentProvenance;
+  documentType?: string;
   className?: string;
   viewerWidth?: number;
   viewerHeight?: number;
@@ -161,6 +163,7 @@ export function DocumentViewer({
   face,
   annotations = [],
   provenance,
+  documentType,
   className,
   viewerWidth = 1000,
   viewerHeight = 700,
@@ -585,7 +588,7 @@ export function DocumentViewer({
                     className="absolute border border-signal-cyan/80 bg-signal-cyan/15 rounded-sm"
                   >
                     <span className="absolute -top-4 left-0 text-[10px] font-mono px-1 py-0.5 rounded bg-ink/90 text-signal-cyan font-bold border border-signal-cyan/40 leading-none">
-                      {f.fieldName}: {f.fieldValue}
+                      {f.fieldName}: {maskIdentifier(f.fieldName, f.fieldValue, documentType)}
                     </span>
                   </div>
                 ))}

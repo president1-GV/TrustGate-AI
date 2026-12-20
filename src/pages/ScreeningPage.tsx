@@ -47,6 +47,7 @@ import {
   type FaceForensicsResult,
 } from "@/lib/midvService";
 import { PIPELINE_STEPS, runPipeline } from "@/ai/pipeline/orchestrator";
+import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 import { useAuthStore } from "@/store/auth";
 import {
   saveScreeningCase,
@@ -1514,7 +1515,11 @@ export function ScreeningPage() {
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1 leading-snug">
                     {cameraCheckin.dbCheck.watchlistReason ||
-                      `Document ${cameraCheckin.dbCheck.documentNumber || "N/A"} verified clean against SLTD database.`}
+                      `Document ${
+                        cameraCheckin.dbCheck.documentNumber
+                          ? maskIdentifier("DOCUMENT_NUMBER", cameraCheckin.dbCheck.documentNumber, result?.docDetect?.documentType)
+                          : "N/A"
+                      } verified clean against SLTD database.`}
                   </p>
                 </div>
               </div>
@@ -1739,6 +1744,7 @@ export function ScreeningPage() {
             tamperingRegions={result?.tampering?.regions ?? []}
             face={result?.face ?? null}
             provenance={currentProvenance || result?.provenance}
+            documentType={result?.docDetect?.documentType}
             onActivateCamera={() => setCameraOpen(true)}
             onUploadFile={() => inputRef.current?.click()}
             onResetDocument={resetPipeline}

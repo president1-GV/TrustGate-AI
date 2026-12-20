@@ -24,6 +24,7 @@ import {
   type MidvVerificationResult,
 } from "@/lib/midvService";
 import { detectCredential, type DetectedCredential } from "@/lib/documentDetector";
+import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 
 interface MidvArchetypeInspectorProps {
   midvResult: MidvVerificationResult | null;
@@ -236,7 +237,10 @@ export function MidvArchetypeInspector({
               <div className="rounded-lg bg-white dark:bg-slate-950/60 p-2 border border-slate-200 dark:border-slate-800/80 shadow-2xs">
                 <span className="text-slate-600 dark:text-slate-400 block text-[9.5px] font-bold uppercase tracking-wider">Document Number:</span>
                 <span className="text-signal-blue dark:text-signal-cyan font-extrabold text-xs block mt-0.5 truncate">
-                  {detected.realFields.maskedDocumentNumber || detected.realFields.documentNumber || "—"}
+                  {detected.realFields.maskedDocumentNumber ||
+                    (detected.realFields.documentNumber
+                      ? maskIdentifier("DOCUMENT_NUMBER", detected.realFields.documentNumber)
+                      : "—")}
                 </span>
               </div>
               <div className="rounded-lg bg-white dark:bg-slate-950/60 p-2 border border-slate-200 dark:border-slate-800/80 shadow-2xs">
