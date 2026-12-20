@@ -41,7 +41,6 @@ import { useRealtimeScreeningEvents } from "@/hooks/useRealtimeScreeningEvents";
 import { ShieldCheck, RefreshCw, AlertOctagon, Sparkles, Copy, Brain, Check } from "lucide-react";
 import { CameraCapture, type StorageUploadResult } from "@/components/camera";
 import { AutomatedPipelineModal } from "@/components/screening/AutomatedPipelineModal";
-import { BorderDossierReportModal } from "@/components/screening/BorderDossierReportModal";
 import { AuditIntegrityCard } from "@/components/screening/AuditIntegrityCard";
 import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 import type { FullPipelineResult } from "@/ai/types";
@@ -731,6 +730,7 @@ export function SihScreeningDashboard() {
 
   // Reload real operational cases from live PostgreSQL database
   const refreshDbCases = React.useCallback(async (targetCaseCode?: string) => {
+    if (isOfflineOrAirGap()) return;
     try {
       await ensureAuthenticatedClient();
       const res = await supabase
@@ -4430,29 +4430,6 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
         onClose={() => setFaceCameraModalOpen(false)}
         onCaptureComplete={onFaceCameraModalCapture}
         mode="portrait"
-      />
-
-      {/* Official Border Clearance Dossier Report Modal */}
-      <BorderDossierReportModal
-        isOpen={reportModalOpen}
-        onClose={() => setReportModalOpen(false)}
-        caseId={currentCaseId}
-        scenarioTitle={scenario.title}
-        docStandard={scenario.docStandardName}
-        docImage={effectiveDocImage}
-        faceImage={capturedFaceUrl || ""}
-        officerId={officerId}
-        compositeRisk={effectiveCompositeRisk ?? compositeRisk}
-        verdictText={effectiveVerdict.text}
-        verdictTone={effectiveVerdict.badge}
-        breakdown={effectiveBreakdown}
-        fields={effectiveFields.length > 0 ? effectiveFields : scenario.fields}
-        tampering={effectiveForensics}
-        faceMatch={{
-          similarity: effectiveFace.similarity ?? 0,
-          confidence: effectiveFace.confidence,
-          liveness: effectiveFace.liveness,
-        }}
       />
 
       {/* Automated Pipeline Execution Modal */}

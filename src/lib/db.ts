@@ -1908,6 +1908,20 @@ export async function listReports(): Promise<ReportRow[]> {
 }
 
 export async function fetchLiveAuditLogs(limit = 50): Promise<Array<{ id: string; time: string; msg: string; action: string; eventType: string }>> {
+  if (isOfflineOrAirGap()) {
+    try {
+      const offlineRows = await listAuditLogsOffline();
+      return offlineRows.slice(0, limit).map((r: any) => ({
+        id: r.id,
+        time: new Date(r.created_at).toLocaleTimeString(),
+        msg: `${r.action} — ${r.event_type} (${r.result || "OK"})`,
+        action: r.action,
+        eventType: r.event_type,
+      }));
+    } catch {
+      return [];
+    }
+  }
   try {
     const res = await supabase
       .from("audit_logs")

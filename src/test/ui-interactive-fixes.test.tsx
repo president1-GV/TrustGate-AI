@@ -198,6 +198,10 @@ describe("Interactive UI & Handler Fixes", () => {
     const genReportBtn = screen.getByRole("button", { name: /Generate Report/i });
     fireEvent.click(genReportBtn);
 
+    // Ensure only the single canonical dossier modal opens (no duplicate overlapping overlay)
+    expect(screen.queryByText(/Official Border Screening Dossier/i)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Save to Database/i })).toHaveLength(1);
+
     const saveDbBtn = await screen.findByRole("button", { name: /Save to Database/i });
     fireEvent.click(saveDbBtn);
 
