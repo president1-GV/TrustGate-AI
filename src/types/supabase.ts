@@ -1233,13 +1233,174 @@ export type Database = {
           },
         ]
       }
+      auth_security_policies: {
+        Row: {
+          block_plaintext_demo_passwords: boolean
+          created_at: string
+          hibp_client_kanonymity_enabled: boolean
+          hibp_edge_verification_enabled: boolean
+          hibp_supabase_dashboard_enabled: boolean
+          id: string
+          min_password_length: number
+          policy_key: string
+          require_admin_approval: boolean
+          require_lowercase: boolean
+          require_number: boolean
+          require_special_char: boolean
+          require_uppercase: boolean
+          session_idle_timeout_minutes: number
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          block_plaintext_demo_passwords?: boolean
+          created_at?: string
+          hibp_client_kanonymity_enabled?: boolean
+          hibp_edge_verification_enabled?: boolean
+          hibp_supabase_dashboard_enabled?: boolean
+          id?: string
+          min_password_length?: number
+          policy_key?: string
+          require_admin_approval?: boolean
+          require_lowercase?: boolean
+          require_number?: boolean
+          require_special_char?: boolean
+          require_uppercase?: boolean
+          session_idle_timeout_minutes?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          block_plaintext_demo_passwords?: boolean
+          created_at?: string
+          hibp_client_kanonymity_enabled?: boolean
+          hibp_edge_verification_enabled?: boolean
+          hibp_supabase_dashboard_enabled?: boolean
+          id?: string
+          min_password_length?: number
+          policy_key?: string
+          require_admin_approval?: boolean
+          require_lowercase?: boolean
+          require_number?: boolean
+          require_special_char?: boolean
+          require_uppercase?: boolean
+          session_idle_timeout_minutes?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
+      auth_security_verification_runs: {
+        Row: {
+          actor_id: string | null
+          actor_role: string
+          created_at: string
+          details: Json
+          hibp_breach_count: number | null
+          hibp_prefix: string | null
+          id: string
+          origin_host: string | null
+          status: string
+          target_email: string | null
+          verification_kind: string
+        }
+        ComputedFields: never
+        Insert: {
+          actor_id?: string | null
+          actor_role: string
+          created_at?: string
+          details?: Json
+          hibp_breach_count?: number | null
+          hibp_prefix?: string | null
+          id?: string
+          origin_host?: string | null
+          status: string
+          target_email?: string | null
+          verification_kind: string
+        }
+        Update: {
+          actor_id?: string | null
+          actor_role?: string
+          created_at?: string
+          details?: Json
+          hibp_breach_count?: number | null
+          hibp_prefix?: string | null
+          id?: string
+          origin_host?: string | null
+          status?: string
+          target_email?: string | null
+          verification_kind?: string
+        }
+        Relationships: []
+      }
+      station_credential_registry: {
+        Row: {
+          approval_status: string
+          assigned_role: string
+          badge_id: string | null
+          can_clear_cases: boolean
+          created_at: string
+          email: string
+          email_confirmed: boolean
+          last_cross_browser_verified_at: string | null
+          last_hibp_check_at: string | null
+          last_hibp_clean: boolean | null
+          last_live_login_at: string | null
+          station: string | null
+          updated_at: string
+          user_id: string
+          verified_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          approval_status?: string
+          assigned_role: string
+          badge_id?: string | null
+          can_clear_cases?: boolean
+          created_at?: string
+          email: string
+          email_confirmed?: boolean
+          last_cross_browser_verified_at?: string | null
+          last_hibp_check_at?: string | null
+          last_hibp_clean?: boolean | null
+          last_live_login_at?: string | null
+          station?: string | null
+          updated_at?: string
+          user_id: string
+          verified_by?: string | null
+        }
+        Update: {
+          approval_status?: string
+          assigned_role?: string
+          badge_id?: string | null
+          can_clear_cases?: boolean
+          created_at?: string
+          email?: string
+          email_confirmed?: boolean
+          last_cross_browser_verified_at?: string | null
+          last_hibp_check_at?: string | null
+          last_hibp_clean?: boolean | null
+          last_live_login_at?: string | null
+          station?: string | null
+          updated_at?: string
+          user_id?: string
+          verified_by?: string | null
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
       current_app_role: { Args: Record<PropertyKey, never>; Returns: string }
+      get_auth_security_dashboard: { Args: Record<PropertyKey, never>; Returns: Json }
       get_security_posture_summary: { Args: Record<PropertyKey, never>; Returns: Json }
+      sync_my_station_login: {
+        Args: { p_origin_host?: string | null }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never

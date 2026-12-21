@@ -6,6 +6,9 @@ import {
   XCircle,
   RefreshCw,
   HelpCircle,
+  KeyRound,
+  ShieldCheck,
+  Terminal,
 } from "lucide-react";
 
 import { useQuery } from "@tanstack/react-query";
@@ -20,6 +23,11 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { supabase } from "@/lib/supabase";
 import { listAuditLogsOffline } from "@/lib/offlineDb";
+import {
+  fetchAuthSecurityDashboard,
+  runLiveAuthVerification,
+  type AuthSecurityDashboardPayload,
+} from "@/lib/authSecurityDb";
 import { cn, formatTimeAgo, formatDate } from "@/lib/utils";
 
 interface SecurityPostureSummary {
@@ -167,11 +175,27 @@ const VERIFIED_SECURITY_CHECKS: SecurityCheckCategory[] = [
 ];
 
 export function SecurityPage() {
-  const [activeTab, setActiveTab] = useState<"posture" | "security_events" | "events">("posture");
+  const [activeTab, setActiveTab] = useState<"posture" | "auth_dbms" | "security_events" | "events">("posture");
+  const [verifyingAuth, setVerifyingAuth] = useState(false);
+  const [authVerifyMsg, setAuthVerifyMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const isOfflineOrSandbox =
     (typeof navigator !== "undefined" && !navigator.onLine) ||
     (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+
+  // Live Auth Security DBMS dashboard (auth_security_policies, station_credential_registry, verification runs)
+  const {
+    data: authDbms,
+    isLoading: loadingAuthDbms,
+    refetch: refetchAuthDbms,
+  } = useQuery<AuthSecurityDashboardPayload | null>({
+    queryKey: ["auth-security-dashboard"],
+    queryFn: async () => {
+      if (isOfflineOrSandbox) return null;
+      return fetchAuthSecurityDashboard();
+    },
+    staleTime: 15_000,
+  });
 
   // Live PostgreSQL catalog & security posture summary
   const { data: livePosture, refetch: refetchPosture } = useQuery<SecurityPostureSummary | null>({
@@ -180,7 +204,7 @@ export function SecurityPage() {
       if (isOfflineOrSandbox) return null;
       try {
         const { data, error } = await supabase.rpc("get_security_posture_summary");
-        if (error || !data) return null;
+        if (error || !data || typeof data !== "object" || !("rls_enabled_tables" in data)) return null;
         return data as unknown as SecurityPostureSummary;
       } catch {
         return null;
@@ -239,6 +263,30 @@ export function SecurityPage() {
     refetch();
     refetchPosture();
     refetchSecEvents();
+    refetchAuthDbms();
+  };
+
+  const handleRunLiveAuthVerify = async () => {
+    setVerifyingAuth(true);
+    setAuthVerifyMsg(null);
+    try {
+      const res = await runLiveAuthVerification({
+        verificationKind: "CROSS_BROWSER_RBAC_CHECK",
+      });
+      setAuthVerifyMsg({
+        ok: true,
+        text: `Verified live Supabase session for ${res.email} (${res.role}, approval: ${res.approvalStatus}). Ledger Run ID: ${res.runId.slice(0, 8)}`,
+      });
+      await refetchAuthDbms();
+      refetchSecEvents();
+    } catch (err) {
+      setAuthVerifyMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "Failed to verify live auth session.",
+      });
+    } finally {
+      setVerifyingAuth(false);
+    }
   };
 
   // Calculate transparent score from verified checks
@@ -290,7 +338,7 @@ export function SecurityPage() {
             </div>
             <div className="text-xs text-slate-500 mt-1">
               {livePosture
-                ? `${livePosture.policy_count} active RLS policies · ${livePosture.realtime_tables.length} realtime streams`
+                ? `${livePosture.policy_count ?? 0} active RLS policies · ${livePosture.realtime_tables?.length ?? 0} realtime streams`
                 : `Based on ${verifiedCategories.length} verified control domains`}
             </div>
           </CardContent>
@@ -344,17 +392,28 @@ export function SecurityPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-ink-border gap-4">
+      <div className="flex border-b border-ink-border gap-4 overflow-x-auto">
         <button
           onClick={() => setActiveTab("posture")}
           className={cn(
-            "pb-3 text-sm font-semibold border-b-2 transition-colors",
+            "pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap",
             activeTab === "posture"
               ? "border-signal-blue text-signal-blue"
               : "border-transparent text-slate-400 hover:text-slate-200"
           )}
         >
           Security Controls &amp; Evaluation ({VERIFIED_SECURITY_CHECKS.length})
+        </button>
+        <button
+          onClick={() => setActiveTab("auth_dbms")}
+          className={cn(
+            "pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap",
+            activeTab === "auth_dbms"
+              ? "border-signal-blue text-signal-blue"
+              : "border-transparent text-slate-400 hover:text-slate-200"
+          )}
+        >
+          Auth Security DBMS ({authDbms?.station_accounts?.length ?? 0} Stations)
         </button>
         <button
           onClick={() => setActiveTab("security_events")}
@@ -447,6 +506,193 @@ export function SecurityPage() {
               </CardContent>
             </Card>
           ))}
+        </div>
+      )}
+
+      {/* Tab: Auth Security DBMS */}
+      {activeTab === "auth_dbms" && (
+        <div className="space-y-4">
+          <Card className="border-ink-border bg-ink-card/50">
+            <CardHeader className="pb-3">
+              <div className="flex items-start justify-between flex-wrap gap-3">
+                <div>
+                  <CardTitle className="text-base text-slate-100 flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-signal-blue" />
+                    Supabase Authentication Security DBMS
+                  </CardTitle>
+                  <CardDescription className="text-slate-400 mt-1">
+                    Backed by PostgreSQL tables <code>public.auth_security_policies</code>,{" "}
+                    <code>public.station_credential_registry</code>, and{" "}
+                    <code>public.auth_security_verification_runs</code>.
+                  </CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleRunLiveAuthVerify}
+                  disabled={verifyingAuth || isOfflineOrSandbox}
+                >
+                  <ShieldCheck className="h-4 w-4 mr-1.5" />
+                  {verifyingAuth ? "Verifying JWT & RBAC…" : "Verify Live Session & RBAC"}
+                </Button>
+              </div>
+              {authVerifyMsg && (
+                <div
+                  role="alert"
+                  className={cn(
+                    "mt-3 p-2.5 rounded-lg border text-xs",
+                    authVerifyMsg.ok
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                      : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                  )}
+                >
+                  {authVerifyMsg.text}
+                </div>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-5">
+              {isOfflineOrSandbox ? (
+                <div className="py-8 text-center text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg">
+                  Air-Gapped Standalone Mode active. Sign in with live Supabase Admin credentials to view PostgreSQL Auth DBMS telemetry.
+                </div>
+              ) : loadingAuthDbms ? (
+                <div className="py-8 text-center text-sm text-slate-500">Loading Auth Security DBMS telemetry…</div>
+              ) : !authDbms ? (
+                <div className="py-8 text-center text-sm text-slate-500">Auth Security DBMS telemetry unavailable for this session.</div>
+              ) : (
+                <>
+                  {/* Policy & Leaked-Password Protection Status */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="p-3 rounded-lg border border-ink-border bg-ink-card/70 space-y-1">
+                      <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                        Client + Edge HIBP k-Anonymity
+                      </div>
+                      <div className="text-sm font-bold text-emerald-400 flex items-center gap-1.5">
+                        <CheckCircle2 className="h-4 w-4" />
+                        {authDbms.policy?.hibp_edge_verification_enabled ? "ACTIVE (5-CHAR PREFIX)" : "DISABLED"}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Min {authDbms.policy?.min_password_length ?? 12} chars · {authDbms.metrics?.clean_checks ?? 0} verified checks
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-1">
+                      <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                        Supabase Dashboard HIBP Toggle
+                      </div>
+                      <div className="text-sm font-bold text-amber-400 flex items-center gap-1.5">
+                        {authDbms.policy?.hibp_supabase_dashboard_enabled ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        ) : (
+                          <HelpCircle className="h-4 w-4 text-amber-400" />
+                        )}
+                        {authDbms.policy?.hibp_supabase_dashboard_enabled ? "ENABLED IN DASHBOARD" : "REQUIRES PRO DASHBOARD TOGGLE"}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Controlled in Supabase Dashboard (GoTrue control plane, cannot be altered via Postgres SQL DDL).
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg border border-ink-border bg-ink-card/70 space-y-1">
+                      <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                        Confirmed Station Accounts
+                      </div>
+                      <div className="text-sm font-bold text-signal-cyan tabular-nums">
+                        {authDbms.auth_users_confirmed} / {authDbms.auth_users_with_profile} Confirmed
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {authDbms.metrics?.cross_browser_checks ?? 0} cross-browser checks logged
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Management API / Dashboard Command Reference */}
+                  <div className="p-3 rounded-lg border border-slate-700 bg-slate-950/80 text-xs space-y-1.5">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                      <Terminal className="h-3.5 w-3.5 text-signal-cyan" />
+                      Supabase Pro Plan Dashboard / Management API Remediation
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      {authDbms.dashboard_remediation?.sql_note} Enable native GoTrue checking under{" "}
+                      <strong className="text-slate-200">{authDbms.dashboard_remediation?.dashboard_path}</strong> or run:
+                    </p>
+                    <code className="block font-mono text-[11px] text-signal-cyan bg-slate-900/90 border border-slate-800 rounded p-2 overflow-x-auto">
+                      {authDbms.dashboard_remediation?.management_api_patch}
+                    </code>
+                  </div>
+
+                  {/* Station Credential Registry Table (Zero Passwords Stored) */}
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                      Live Station Credential Registry (Metadata &amp; Clearance Only)
+                    </h3>
+                    <div className="overflow-x-auto rounded-lg border border-ink-border">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-900/80 text-slate-400 uppercase text-[10px]">
+                          <tr>
+                            <th className="px-3 py-2">Email</th>
+                            <th className="px-3 py-2">Role</th>
+                            <th className="px-3 py-2">Approval</th>
+                            <th className="px-3 py-2">Case Clearance</th>
+                            <th className="px-3 py-2">Last Live Login</th>
+                            <th className="px-3 py-2">Cross-Browser Check</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-ink-border/60">
+                          {(authDbms.station_accounts ?? []).map((st) => (
+                            <tr key={st.user_id} className="hover:bg-slate-900/40">
+                              <td className="px-3 py-2 font-mono text-slate-200">{st.email}</td>
+                              <td className="px-3 py-2 uppercase font-semibold text-signal-cyan">{st.assigned_role}</td>
+                              <td className="px-3 py-2">
+                                <Badge variant={st.approval_status === "approved" ? "pass" : "warning"} className="text-[10px]">
+                                  {st.approval_status}
+                                </Badge>
+                              </td>
+                              <td className="px-3 py-2 text-slate-300">
+                                {st.can_clear_cases ? "Supervisor / Admin" : "Screener / Read"}
+                              </td>
+                              <td className="px-3 py-2 text-slate-400 tabular-nums">
+                                {st.last_live_login_at ? formatTimeAgo(st.last_live_login_at) : "Never"}
+                              </td>
+                              <td className="px-3 py-2 text-slate-400 tabular-nums">
+                                {st.last_cross_browser_verified_at ? formatTimeAgo(st.last_cross_browser_verified_at) : "Pending"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Verification Ledger */}
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                      Recent Verification Ledger (public.auth_security_verification_runs)
+                    </h3>
+                    <div className="space-y-2">
+                      {(authDbms.recent_verifications ?? []).map((run) => (
+                        <div
+                          key={run.id}
+                          className="p-2.5 rounded-lg border border-ink-border bg-ink-card/60 flex items-center justify-between flex-wrap gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <Badge variant={run.status === "PASS" ? "pass" : "critical"} className="text-[10px] font-mono">
+                              {run.verification_kind}
+                            </Badge>
+                            <span className="text-slate-200 font-mono">{run.target_email ?? "system"}</span>
+                            <span className="text-slate-500">role: {run.actor_role}</span>
+                          </div>
+                          <span className="text-slate-500 tabular-nums">
+                            {formatTimeAgo(run.created_at)} ({formatDate(run.created_at, "p")})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </CardContent>
+          </Card>
         </div>
       )}
 

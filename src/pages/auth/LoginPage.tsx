@@ -46,6 +46,7 @@ export function LoginPage() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [infoMsg, setInfoMsg] = React.useState<string | null>(null);
   const [quickLoggingIn, setQuickLoggingIn] = React.useState<string | null>(null);
+  const [airGapRole, setAirGapRole] = React.useState<"officer" | "supervisor" | "admin" | "analyst">("officer");
   const isInactivity = searchParams.get("reason") === "inactivity";
 
   // If already authenticated, check approval status before routing
@@ -118,13 +119,14 @@ export function LoginPage() {
     setFocus("password");
   };
 
-  const handleAirGapEnter = () => {
+  const handleAirGapEnter = (selectedRole?: "officer" | "supervisor" | "admin" | "analyst") => {
+    const roleToUse = selectedRole ?? airGapRole;
     setQuickLoggingIn("airgap");
     setErrorMsg(null);
     setInfoMsg(null);
     try {
       activateLocalSandbox();
-      loginOffline("officer");
+      loginOffline(roleToUse, `${roleToUse}@trustgate.local`);
       navigate("/dashboard", { replace: true });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Unable to enter air-gapped standalone mode.");
@@ -372,31 +374,66 @@ export function LoginPage() {
               ))}
             </div>
 
-            {/* Air-Gapped Offline Standalone Station Entry — entire card is clickable */}
-            <button
-              type="button"
-              onClick={handleAirGapEnter}
-              disabled={quickLoggingIn !== null}
-              title="Launch 100% browser-local air-gapped standalone station"
-              className="mt-3 w-full p-2.5 rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50/70 hover:bg-amber-100/80 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 flex items-center justify-between gap-2.5 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 shadow-2xs"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-                <div className="text-left min-w-0">
-                  <div className="text-xs font-bold text-amber-900 dark:text-amber-300">Air-Gapped Standalone Mode</div>
-                  <div className="text-[10px] text-amber-800/80 dark:text-amber-200/70 font-medium truncate">100% Offline Biometrics &amp; Real-Time DB</div>
+            {/* Air-Gapped Offline Standalone Station Entry with Role Selector */}
+            <div className="mt-3 p-2.5 rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 space-y-2 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-300">
+                  Demo Sandbox Role (Offline Only)
+                </span>
+                <div role="radiogroup" aria-label="Air-Gap Demo Role" className="flex items-center gap-1">
+                  {(
+                    [
+                      { role: "officer", label: "Officer" },
+                      { role: "supervisor", label: "Supervisor" },
+                      { role: "admin", label: "Admin" },
+                      { role: "analyst", label: "Analyst" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.role}
+                      type="button"
+                      role="radio"
+                      aria-checked={airGapRole === item.role}
+                      aria-label={`Sandbox ${item.label}`}
+                      onClick={() => setAirGapRole(item.role)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                        airGapRole === item.role
+                          ? "bg-amber-600 text-white shadow-2xs"
+                          : "bg-white/80 dark:bg-slate-900/60 text-amber-900 dark:text-amber-200 hover:bg-amber-200/70"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
                 </div>
               </div>
-              <span className="px-2.5 py-1 text-xs font-mono font-semibold rounded-lg bg-amber-200/60 group-hover:bg-amber-200 dark:bg-amber-500/25 dark:group-hover:bg-amber-500/40 text-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition-colors whitespace-nowrap shadow-2xs flex items-center gap-1.5 flex-shrink-0">
-                {quickLoggingIn === "airgap" ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  "Enter Air-Gap →"
-                )}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => handleAirGapEnter(airGapRole)}
+                disabled={quickLoggingIn !== null}
+                title="Launch 100% browser-local air-gapped standalone station"
+                className="w-full p-2 rounded-lg border border-amber-300/80 dark:border-amber-500/30 bg-white/80 hover:bg-amber-100/90 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 flex items-center justify-between gap-2.5 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
+                  <div className="text-left min-w-0">
+                    <div className="text-xs font-bold text-amber-900 dark:text-amber-300">Air-Gapped Standalone Mode</div>
+                    <div className="text-[10px] text-amber-800/80 dark:text-amber-200/70 font-medium truncate">
+                      100% Offline Biometrics &amp; Local IndexedDB Sandbox
+                    </div>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 text-xs font-mono font-semibold rounded-lg bg-amber-200/70 group-hover:bg-amber-200 dark:bg-amber-500/25 dark:group-hover:bg-amber-500/40 text-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 transition-colors whitespace-nowrap shadow-2xs flex items-center gap-1.5 flex-shrink-0">
+                  {quickLoggingIn === "airgap" ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    "Enter Air-Gap →"
+                  )}
+                </span>
+              </button>
+            </div>
             <p className="mt-2 text-[10px] text-slate-500 dark:text-slate-400 text-center">
-              Station accounts sign in via live Supabase Auth; Air-Gap Standalone Mode runs strictly in local browser storage.
+              Station accounts sign in via live Supabase Auth with verified credentials; Air-Gap Sandbox previews Officer, Supervisor, Admin, or Analyst strictly in local browser storage.
             </p>
           </div>
 

@@ -8,6 +8,7 @@ import {
 import { useAuthStore } from "@/store/auth";
 import { createMemberAccessRequest } from "@/lib/authRequests";
 import { auditSecurityEvent, AUTHORITATIVE_SYSTEM_ACTOR_ID } from "@/lib/security";
+import { syncStationLoginToDb } from "@/lib/authSecurityDb";
 import { resolveUserBatchId, DEMO_BATCH_IDS } from "@/lib/personaBadges";
 
 interface AuthContextValue {
@@ -329,6 +330,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const activeUser = useAuthStore.getState().user;
     if (activeUser?.id) {
+      syncStationLoginToDb().catch(() => {});
       auditSecurityEvent({
         actorId: activeUser.id,
         action: "USER_LOGIN",

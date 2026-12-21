@@ -31,6 +31,12 @@ import { useTheme } from "@/providers/ThemeProvider";
 import { resolveUserBatchId } from "@/lib/personaBadges";
 import { supabase, SUPABASE_URL } from "@/lib/supabase";
 import { validatePasswordPolicy, validatePasswordNotLeaked, PASSWORD_REQUIREMENTS_HINT } from "@/lib/passwordPolicy";
+import {
+  fetchAuthSecurityPolicy,
+  runLiveAuthVerification,
+  recordHibpCheckOutcome,
+  type AuthSecurityPolicyRow,
+} from "@/lib/authSecurityDb";
 import { sweepExpiredCasesOffline } from "@/lib/offlineDb";
 import { cn } from "@/lib/utils";
 
@@ -146,6 +152,20 @@ export function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [pwdSaving, setPwdSaving] = React.useState(false);
   const [pwdMsg, setPwdMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const [authPolicy, setAuthPolicy] = React.useState<AuthSecurityPolicyRow | null>(null);
+  const [sessionVerifying, setSessionVerifying] = React.useState(false);
+  const [sessionVerifyMsg, setSessionVerifyMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+
+  React.useEffect(() => {
+    if (section !== "security") return;
+    let active = true;
+    fetchAuthSecurityPolicy().then((pol) => {
+      if (active && pol) setAuthPolicy(pol);
+    });
+    return () => {
+      active = false;
+    };
+  }, [section]);
 
   // Notification toggles & state
   const [notifHighRisk, setNotifHighRisk] = React.useState(true);
@@ -585,6 +605,7 @@ export function SettingsPage() {
     try {
       if (!isOfflineOrSandbox) {
         const leakErr = await validatePasswordNotLeaked(newPassword);
+        recordHibpCheckOutcome({ clean: !leakErr, context: "password_update" }).catch(() => {});
         if (leakErr) {
           setPwdMsg({ ok: false, text: leakErr });
           return;
@@ -959,6 +980,76 @@ export function SettingsPage() {
                       label="Auto-refresh Token"
                       description="Automatically renew security tokens before expiry."
                     />
+                  </div>
+
+                  <Separator className="my-3" />
+
+                  <div className="rounded-lg border border-ink-border bg-ink-card/50 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-slate-200">
+                          Live Auth Security DBMS &amp; Cross-Browser Verification
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          Min {authPolicy?.min_password_length ?? 12} chars · Edge HIBP k-Anonymity{" "}
+                          {authPolicy?.hibp_edge_verification_enabled === false ? "Disabled" : "Active"} ·{" "}
+                          Supabase Dashboard HIBP{" "}
+                          {authPolicy?.hibp_supabase_dashboard_enabled ? "Enabled" : "Pro Toggle Pending"}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={sessionVerifying || isOfflineOrSandbox}
+                        onClick={async () => {
+                          setSessionVerifying(true);
+                          setSessionVerifyMsg(null);
+                          try {
+                            const [pol, res] = await Promise.all([
+                              fetchAuthSecurityPolicy(),
+                              runLiveAuthVerification({
+                                verificationKind: "CROSS_BROWSER_RBAC_CHECK",
+                              }),
+                            ]);
+                            if (pol) setAuthPolicy(pol);
+                            setSessionVerifyMsg({
+                              ok: true,
+                              text: `Verified live Supabase session (${res.email} · ${res.role} · Clearance: ${res.canClearCases ? "Supervisor/Admin" : "Standard"}). Run ID: ${res.runId.slice(0, 8)}`,
+                            });
+                          } catch (err) {
+                            setSessionVerifyMsg({
+                              ok: false,
+                              text:
+                                err instanceof Error
+                                  ? err.message
+                                  : "Unable to verify live session.",
+                            });
+                          } finally {
+                            setSessionVerifying(false);
+                          }
+                        }}
+                      >
+                        {sessionVerifying ? (
+                          <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> Verifying…</>
+                        ) : (
+                          "Verify Live Session"
+                        )}
+                      </Button>
+                    </div>
+                    {sessionVerifyMsg && (
+                      <div
+                        role="alert"
+                        className={cn(
+                          "rounded border px-3 py-2 text-xs",
+                          sessionVerifyMsg.ok
+                            ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                            : "border-rose-500/35 bg-rose-500/10 text-rose-300"
+                        )}
+                      >
+                        {sessionVerifyMsg.text}
+                      </div>
+                    )}
                   </div>
                 </div>
               </CardContent>

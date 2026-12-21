@@ -380,6 +380,40 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       expect(lockBtn).toBeDisabled();
       expect(fromSpy).not.toHaveBeenCalled();
     });
+
+    it("allows selecting Supervisor, Admin, or Analyst role inside Air-Gapped Sandbox Mode without hardcoding live passwords", async () => {
+      const signInSpy = vi.spyOn(supabase.auth, "signInWithPassword");
+
+      render(
+        <ThemeProvider>
+          <AuthProvider>
+            <MemoryRouter initialEntries={["/login"]}>
+              <LoginPage />
+            </MemoryRouter>
+          </AuthProvider>
+        </ThemeProvider>
+      );
+
+      await waitFor(() => {
+        expect(useAuthStore.getState().loading).toBe(false);
+      });
+
+      const supRadio = screen.getByRole("radio", { name: /Sandbox Supervisor/i });
+      fireEvent.click(supRadio);
+      expect(supRadio).toHaveAttribute("aria-checked", "true");
+
+      const airGapLabel = screen.getByText(/Air-Gapped Standalone Mode/i);
+      await act(async () => {
+        fireEvent.click(airGapLabel);
+      });
+
+      await waitFor(() => {
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      });
+      expect(useAuthStore.getState().user?.role).toBe("supervisor");
+      expect(useAuthStore.getState().user?.email).toBe("supervisor@trustgate.local");
+      expect(signInSpy).not.toHaveBeenCalled();
+    });
   });
 
   describe("RegisterPage 12-char password policy", () => {

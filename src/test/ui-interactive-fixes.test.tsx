@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { CasesPage } from "@/pages/CasesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { SihScreeningDashboard } from "@/components/screening/SihScreeningDashboard";
+import { SecurityPage } from "@/pages/SecurityPage";
 import { ScreeningProvider } from "@/providers/ScreeningContext";
 import { useAuthStore } from "@/store/auth";
 import { supabase } from "@/lib/supabase";
@@ -17,6 +18,8 @@ const {
   mockFetchCaseDetails,
   mockSaveReport,
   mockUpdateCaseStatus,
+  mockFetchAuthSecurityDashboard,
+  mockRunLiveAuthVerification,
 } = vi.hoisted(() => ({
   mockListCasesForManagement: vi.fn().mockResolvedValue([]),
   mockListOfficers: vi.fn().mockResolvedValue([]),
@@ -24,6 +27,76 @@ const {
   mockFetchCaseDetails: vi.fn().mockResolvedValue(null),
   mockSaveReport: vi.fn().mockResolvedValue("report-uuid-1"),
   mockUpdateCaseStatus: vi.fn().mockResolvedValue(undefined),
+  mockFetchAuthSecurityDashboard: vi.fn().mockResolvedValue({
+    policy: {
+      id: "pol-1",
+      policy_key: "default",
+      min_password_length: 12,
+      require_uppercase: true,
+      require_lowercase: true,
+      require_number: true,
+      require_special_char: true,
+      hibp_client_kanonymity_enabled: true,
+      hibp_edge_verification_enabled: true,
+      hibp_supabase_dashboard_enabled: false,
+      session_idle_timeout_minutes: 15,
+      require_admin_approval: true,
+      block_plaintext_demo_passwords: true,
+      updated_at: "2026-12-20T00:00:00Z",
+    },
+    station_accounts: [
+      {
+        user_id: "90cb3e0d-9d99-46ee-a103-64e0e0881960",
+        email: "supervisor@trustgate.ai",
+        assigned_role: "supervisor",
+        badge_id: "SUP-4402",
+        station: "Northern Command HQ",
+        approval_status: "approved",
+        email_confirmed: true,
+        can_clear_cases: true,
+        last_live_login_at: "2026-12-20T08:00:00Z",
+        last_hibp_check_at: null,
+        last_hibp_clean: null,
+        last_cross_browser_verified_at: null,
+        verified_by: null,
+        updated_at: "2026-12-20T08:00:00Z",
+      },
+    ],
+    recent_verifications: [],
+    metrics: {
+      total_checks: 1,
+      clean_checks: 1,
+      blocked_leaks: 0,
+      cross_browser_checks: 1,
+    },
+    auth_users_with_profile: 4,
+    auth_users_confirmed: 4,
+    dashboard_remediation: {
+      advisor_lint: "auth_leaked_password_protection",
+      requires_pro_plan_toggle: true,
+      dashboard_path: "Authentication -> Providers -> Email -> Prevent use of leaked passwords",
+      management_api_patch: "PATCH https://api.supabase.com/v1/projects/alpqjoebpzvllhjfbfqo/config/auth",
+      sql_note: "Control-plane toggle; enforced via HIBP k-Anonymity Edge Function.",
+    },
+  }),
+  mockRunLiveAuthVerification: vi.fn().mockResolvedValue({
+    verified: true,
+    runId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    userId: "1400f02a-dbaa-40d0-9e56-de2d00d30b88",
+    email: "admin@trustgate.ai",
+    role: "admin",
+    approvalStatus: "approved",
+    canClearCases: true,
+    verifiedAt: "2026-12-20T08:15:00Z",
+  }),
+}));
+
+vi.mock("@/lib/authSecurityDb", () => ({
+  fetchAuthSecurityPolicy: vi.fn().mockResolvedValue(null),
+  fetchAuthSecurityDashboard: mockFetchAuthSecurityDashboard,
+  runLiveAuthVerification: mockRunLiveAuthVerification,
+  recordHibpCheckOutcome: vi.fn().mockResolvedValue(undefined),
+  syncStationLoginToDb: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/db", async (importOriginal) => {
@@ -338,5 +411,40 @@ describe("Interactive UI & Handler Fixes", () => {
     });
 
     fromSpy.mockRestore();
+  });
+
+  it("SecurityPage renders Auth Security DBMS tab and triggers live session verification", async () => {
+    useAuthStore.getState().setSession({
+      id: "1400f02a-dbaa-40d0-9e56-de2d00d30b88",
+      email: "admin@trustgate.ai",
+      name: "Admin",
+      role: "admin",
+      badgeId: "ADM-001",
+      station: "Central Command",
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <SecurityPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const dbmsTab = await screen.findByRole("button", { name: /Auth Security DBMS/i });
+    fireEvent.click(dbmsTab);
+
+    expect(await screen.findByText(/Supabase Authentication Security DBMS/i)).toBeInTheDocument();
+    expect(screen.getByText("supervisor@trustgate.ai")).toBeInTheDocument();
+    expect(screen.getByText(/ACTIVE \(5-CHAR PREFIX\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Verify Live Session & RBAC/i }));
+
+    await waitFor(() => {
+      expect(mockRunLiveAuthVerification).toHaveBeenCalledWith(
+        expect.objectContaining({ verificationKind: "CROSS_BROWSER_RBAC_CHECK" })
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(/Verified live Supabase session/i);
+    });
   });
 });

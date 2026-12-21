@@ -99,15 +99,7 @@ export async function validatePasswordNotLeaked(
   const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
 
-  try {
-    const response = await fetchFn(`https://api.pwnedpasswords.com/range/${prefix}`, {
-      method: "GET",
-      signal: controller?.signal,
-    });
-    if (!response.ok) {
-      return null;
-    }
-    const body = await response.text();
+  const parseRangeBody = (body: string): string | null => {
     const lines = body.split(/\r?\n/);
     for (const line of lines) {
       const [candidateSuffix, countRaw] = line.split(":");
@@ -119,6 +111,46 @@ export async function validatePasswordNotLeaked(
       }
     }
     return null;
+  };
+
+  try {
+    // Prefer Supabase Edge HIBP k-Anonymity check when no custom fetchImpl override is supplied
+    if (!opts.fetchImpl) {
+      try {
+        const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+        const supaUrl = metaEnv?.VITE_SUPABASE_URL?.trim()?.replace(/\/+$/, "") ?? "";
+        const anonKey = metaEnv?.VITE_SUPABASE_ANON_KEY?.trim() ?? "";
+        if (supaUrl.startsWith("https://") && supaUrl.includes(".supabase.co")) {
+          const edgeRes = await fetchFn(`${supaUrl}/functions/v1/auth-security-check`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(anonKey ? { apikey: anonKey } : {}),
+            },
+            body: JSON.stringify({ action: "hibp-check", sha1Prefix: prefix }),
+            signal: controller?.signal,
+          });
+          if (edgeRes.ok) {
+            const payload = await edgeRes.json().catch(() => null);
+            if (payload && typeof payload.rangeBody === "string") {
+              return parseRangeBody(payload.rangeBody);
+            }
+          }
+        }
+      } catch {
+        // Fall through cleanly to direct HIBP k-Anonymity range API
+      }
+    }
+
+    const response = await fetchFn(`https://api.pwnedpasswords.com/range/${prefix}`, {
+      method: "GET",
+      signal: controller?.signal,
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const body = await response.text();
+    return parseRangeBody(body);
   } catch {
     return null;
   } finally {
