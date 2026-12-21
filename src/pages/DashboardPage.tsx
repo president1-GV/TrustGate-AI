@@ -48,6 +48,7 @@ import {
   type CaseRow,
 } from "@/lib/db";
 import { DocumentThumbnail } from "@/components/common/DocumentThumbnail";
+import { useAuthStore } from "@/store/auth";
 
 function isDashboardAirGap(): boolean {
   const offline = typeof navigator !== "undefined" && !navigator.onLine;
@@ -240,22 +241,25 @@ function StatCard({
 
 /* ─── Dashboard Page ─── */
 export function DashboardPage() {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const queryClient = useQueryClient();
   const [syncTick, setSyncTick] = React.useState(0);
   const { data, isLoading, isFetching, refetch, dataUpdatedAt } =
     useQuery<DashboardSummary>({
       queryKey: ["dashboard"],
       queryFn: listCasesForDashboard,
+      enabled: isAuthenticated,
       staleTime: 0,
-      refetchInterval: 3_000,
+      refetchInterval: isAuthenticated ? 3_000 : false,
     });
 
   // Real-time WebSocket connection and window event updates for instant sync
   React.useEffect(() => {
+    if (!isAuthenticated) return;
     let active = true;
 
     const onUpdate = () => {
-      if (active) {
+      if (active && useAuthStore.getState().isAuthenticated) {
         setSyncTick((t) => t + 1);
         queryClient.invalidateQueries({ queryKey: ["dashboard"] });
         refetch();
@@ -316,7 +320,7 @@ export function DashboardPage() {
       unsubscribeRealtimeDocImages();
       if (bc) bc.close();
     };
-  }, [queryClient, refetch]);
+  }, [queryClient, refetch, isAuthenticated]);
 
   /* Real-time live data computed directly from Supabase PostgreSQL */
   const riskDistribution = data?.riskDistribution ?? [];

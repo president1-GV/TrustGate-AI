@@ -66,6 +66,7 @@ export function LoginPage() {
     handleSubmit,
     setValue,
     setFocus,
+    clearErrors,
     formState: { errors, isSubmitting },
   } = useForm<LoginForm>({
     resolver: zodResolver(loginSchema),
@@ -111,10 +112,11 @@ export function LoginPage() {
 
   const handleQuickLogin = (email: string) => {
     setErrorMsg(null);
+    clearErrors(["email", "password"]);
     clearLocalSandbox();
     setValue("email", email, { shouldDirty: true, shouldValidate: true });
     setInfoMsg(
-      `Station account ${email} selected for live Supabase sign-in. Enter your verified password above and click Sign in.`
+      `Station account ${email} selected for live Supabase sign-in. Passwords are never auto-filled in live mode — enter your verified password above and click Sign in.`
     );
     setFocus("password");
   };
@@ -269,7 +271,7 @@ export function LoginPage() {
                 <Input
                   id="password"
                   type={showPass ? "text" : "password"}
-                  placeholder="••••••••"
+                  placeholder="Enter verified account password"
                   autoComplete="current-password"
                   className="h-10 text-sm pr-9 border-slate-300 dark:border-ink-border focus:border-signal-blue"
                   {...register("password")}
@@ -364,7 +366,7 @@ export function LoginPage() {
                     {quickLoggingIn === persona.email ? (
                       <Loader2 className="h-3 w-3 animate-spin text-signal-blue" />
                     ) : (
-                      <span className="text-[9px] text-slate-400 group-hover:text-signal-blue font-mono">→ Fill</span>
+                      <span className="text-[9px] text-slate-400 group-hover:text-signal-blue font-mono">→ Email</span>
                     )}
                   </div>
                   <div className="text-[10px] text-slate-500 truncate mt-0.5 font-medium">

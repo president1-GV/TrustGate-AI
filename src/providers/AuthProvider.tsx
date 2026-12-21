@@ -130,13 +130,8 @@ async function hydrate(
     const u = data?.user;
 
     if (error || !u) {
-      const errMsg = error?.message?.toLowerCase() ?? "";
-      const isNetworkIssue =
-        errMsg.includes("network") ||
-        errMsg.includes("fetch") ||
-        isOfflineOrAirGapMode();
-
-      if (isNetworkIssue) {
+      // Security: Never fall back to mutable localStorage session/role during online network errors.
+      if (isOfflineOrAirGapMode()) {
         try {
           const cached = localStorage.getItem("tg_authenticated_session");
           if (cached) {
@@ -238,9 +233,8 @@ async function hydrate(
       }
     } catch {}
     setSession(sessionObj);
-  } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message.toLowerCase() : "";
-    if (isOfflineOrAirGapMode() || errMsg.includes("network") || errMsg.includes("fetch")) {
+  } catch {
+    if (isOfflineOrAirGapMode()) {
       try {
         const cached = localStorage.getItem("tg_authenticated_session");
         if (cached) {
@@ -467,13 +461,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }).catch(() => {});
     }
 
+    // Clear Zustand auth state first so ProtectedRoute / queries unmount before air-gap flags reset.
+    clearSession();
     try {
       clearLegacyTokenStorage();
       localStorage.removeItem("tg_simulate_airgap");
       window.dispatchEvent(new Event("tg:airgap_changed"));
       await supabase.auth.signOut();
     } catch {}
-    clearSession();
   }
 
   function getResetRedirectUrl(): string {

@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 
 export function SystemConnectivityBar() {
   const user = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isLocalSessionOnly = Boolean(
     user?.name?.includes("Demo Sandbox") ||
       user?.name?.includes("Air-Gap") ||
@@ -53,18 +54,18 @@ export function SystemConnectivityBar() {
   });
 
   const effectiveAirGap = simulatedAirGap || isLocalSessionOnly;
-  const effectiveOnline = isOnline && !effectiveAirGap;
+  const effectiveOnline = isAuthenticated && isOnline && !effectiveAirGap;
 
   const refreshDbStats = React.useCallback(async () => {
     try {
       // 1. Proactively reconcile local IndexedDB with remote PostgreSQL only when genuinely online & authenticated
-      if (typeof navigator !== "undefined" && navigator.onLine && !effectiveAirGap) {
+      if (typeof navigator !== "undefined" && navigator.onLine && effectiveOnline) {
         syncLocalDbWithRemote().catch(() => {});
       }
 
       const stats = await getOfflineDbStats();
 
-      if (typeof navigator !== "undefined" && navigator.onLine && !effectiveAirGap) {
+      if (typeof navigator !== "undefined" && navigator.onLine && effectiveOnline) {
         try {
           const dashboardSummary = await listCasesForDashboard();
           if (
@@ -87,7 +88,7 @@ export function SystemConnectivityBar() {
     } catch {
       /* noop */
     }
-  }, [effectiveAirGap]);
+  }, [effectiveOnline]);
 
   const checkEngine = React.useCallback(async () => {
     try {
@@ -116,7 +117,7 @@ export function SystemConnectivityBar() {
 
     const handleOnline = () => {
       setIsOnline(true);
-      if (!effectiveAirGap) {
+      if (effectiveOnline) {
         flushSyncQueue().then(() => refreshDbStats()).catch(() => {});
       }
     };

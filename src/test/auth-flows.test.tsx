@@ -249,6 +249,46 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       });
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
+
+    it("rejects tampered localStorage session fallback during online network errors when air-gap mode is inactive", async () => {
+      const validJwt = makeSyntheticJwt({ sub: "u-net", exp: Math.floor(Date.now() / 1000) + 3600 });
+      localStorage.removeItem("tg_simulate_airgap");
+      localStorage.setItem(
+        "tg_authenticated_session",
+        JSON.stringify({
+          id: "tampered-id",
+          email: "admin@trustgate.ai",
+          name: "Forged Admin",
+          role: "admin",
+          badgeId: "ADM-999",
+          station: "Forged",
+          team: "Forged",
+          status: "approved",
+        })
+      );
+
+      vi.spyOn(supabase.auth, "getSession").mockResolvedValue({
+        data: { session: { access_token: validJwt } as any },
+        error: null,
+      });
+      vi.spyOn(supabase.auth, "getUser").mockResolvedValue({
+        data: { user: null },
+        error: { message: "Failed to fetch network resource" } as any,
+      });
+
+      render(
+        <AuthProvider>
+          <div>net-check</div>
+        </AuthProvider>
+      );
+
+      await waitFor(() => {
+        expect(useAuthStore.getState().loading).toBe(false);
+      });
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().user).toBeNull();
+      expect(localStorage.getItem("tg_authenticated_session")).toBeNull();
+    });
   });
 
   describe("LoginPage live station account selection & isolated air-gap mode", () => {
@@ -413,6 +453,40 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       expect(useAuthStore.getState().user?.role).toBe("supervisor");
       expect(useAuthStore.getState().user?.email).toBe("supervisor@trustgate.local");
       expect(signInSpy).not.toHaveBeenCalled();
+    });
+
+    it("uses an explicit password placeholder instead of misleading dots and clears stale password errors when switching station accounts", async () => {
+      render(
+        <ThemeProvider>
+          <AuthProvider>
+            <MemoryRouter initialEntries={["/login"]}>
+              <LoginPage />
+            </MemoryRouter>
+          </AuthProvider>
+        </ThemeProvider>
+      );
+
+      await waitFor(() => {
+        expect(useAuthStore.getState().loading).toBe(false);
+      });
+
+      const passwordInput = screen.getByLabelText(/^Password$/i) as HTMLInputElement;
+      expect(passwordInput.placeholder).not.toContain("•");
+      expect(passwordInput.placeholder).toMatch(/Enter verified account password/i);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /^Sign in$/i }));
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText(/Password must be at least 6 characters/i)).toBeInTheDocument();
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Officer/i }));
+      });
+
+      expect(screen.queryByText(/Password must be at least 6 characters/i)).not.toBeInTheDocument();
     });
   });
 
