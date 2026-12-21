@@ -789,6 +789,12 @@ export async function getAuthenticArchetypeSample(archetypeId: string): Promise<
  * Connect to real-time live cases from the Supabase database for engine testing.
  */
 export async function fetchRealTimeCasesForTesting(): Promise<RealtimeLiveCase[]> {
+  const isAirGap =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && window.localStorage?.getItem("tg_simulate_airgap") === "true");
+  if (isAirGap) {
+    return [];
+  }
   try {
     const { data: casesData, error: casesErr } = await supabase
       .from("cases")
