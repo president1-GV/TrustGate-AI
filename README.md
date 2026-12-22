@@ -11,7 +11,9 @@
 
 ## Operational Walkthrough Video
 
-The live operational walkthrough video featured on the website (`19.2 MB` MP4) is tracked directly in this repository:
+[![TRUSTGATE AI Live Operational Walkthrough](docs/assets/trustgate-walkthrough-preview.gif)](https://trustgate-ai-ten.vercel.app/#demo-video)
+
+*Auto-playing highlight loop generated directly from the `19.2 MB` MP4 walkthrough (GitHub strips HTML `<video autoplay>` tags in READMEs). Click the preview above to watch with full audio and timeline controls on the live site, or download the full MP4 below:*
 
 - **GitHub Release (`v2.0.0`) Asset:** https://github.com/president1-GV/TrustGate-AI/releases/tag/v2.0.0 ([Download `TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4`](https://github.com/president1-GV/TrustGate-AI/releases/download/v2.0.0/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4))
 - **GitHub Video File:** [public/videos/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4](https://github.com/president1-GV/TrustGate-AI/blob/main/public/videos/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4)
