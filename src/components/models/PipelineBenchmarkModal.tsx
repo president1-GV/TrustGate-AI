@@ -75,6 +75,18 @@ export function PipelineBenchmarkModal({
   const [measuredLatency, setMeasuredLatency] = React.useState<number>(60);
 
   const terminalBottomRef = React.useRef<HTMLDivElement>(null);
+  const intervalRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const runIdRef = React.useRef<number>(0);
+  const onCompletedRef = React.useRef(onCompleted);
+  onCompletedRef.current = onCompleted;
+
+  const stopActiveBenchmark = React.useCallback(() => {
+    if (intervalRef.current !== null) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+    runIdRef.current += 1;
+  }, []);
 
   React.useEffect(() => {
     if (isOpen && initialKey && ENGINE_PROFILES[initialKey]) {
@@ -87,8 +99,11 @@ export function PipelineBenchmarkModal({
 
   const IconComponent = MODEL_ICONS[profile.key] || ScanEye;
 
-  // Run benchmark routine
+  // Run benchmark routine cleanly with cancellation-safe interval & run-ID isolation
   const runBenchmark = React.useCallback(() => {
+    stopActiveBenchmark();
+    const activeRunId = runIdRef.current;
+
     setIsRunning(true);
     setCompleted(false);
     setCurrentStepIndex(0);
@@ -101,6 +116,11 @@ export function PipelineBenchmarkModal({
 
     let step = 0;
     const stepInterval = setInterval(() => {
+      if (activeRunId !== runIdRef.current) {
+        clearInterval(stepInterval);
+        return;
+      }
+
       step++;
       if (step < profile.steps.length) {
         setCurrentStepIndex(step);
@@ -111,6 +131,9 @@ export function PipelineBenchmarkModal({
         setDisplayedLogs((prev) => [...prev, ...newLogs]);
       } else {
         clearInterval(stepInterval);
+        if (intervalRef.current === stepInterval) {
+          intervalRef.current = null;
+        }
         setProgressPct(100);
         setIsRunning(false);
         setCompleted(true);
@@ -140,21 +163,32 @@ export function PipelineBenchmarkModal({
           dataset: profile.testCorpus,
           display_name: profile.displayName,
         }).then(() => {
-          if (onCompleted) onCompleted();
+          if (activeRunId === runIdRef.current && onCompletedRef.current) {
+            onCompletedRef.current();
+          }
         });
       }
     }, 600);
 
-    return () => clearInterval(stepInterval);
-  }, [profile, onCompleted]);
+    intervalRef.current = stepInterval;
+    return () => {
+      clearInterval(stepInterval);
+      if (intervalRef.current === stepInterval) {
+        intervalRef.current = null;
+      }
+      if (runIdRef.current === activeRunId) {
+        runIdRef.current += 1;
+      }
+    };
+  }, [profile, stopActiveBenchmark]);
 
   // Run automatically when modal opens or key changes
   React.useEffect(() => {
     if (isOpen) {
-      const cancel = runBenchmark();
-      return cancel;
+      return runBenchmark();
     }
-  }, [isOpen, selectedKey, runBenchmark]);
+    stopActiveBenchmark();
+  }, [isOpen, selectedKey, runBenchmark, stopActiveBenchmark]);
 
   // Auto-scroll terminal
   React.useEffect(() => {
@@ -166,8 +200,9 @@ export function PipelineBenchmarkModal({
   if (!isOpen) return null;
 
   const handleNextEngine = () => {
+    stopActiveBenchmark();
     const idx = ALL_ENGINE_KEYS.indexOf(selectedKey);
-    const nextKey = ALL_ENGINE_KEYS[(idx + 1) % ALL_ENGINE_KEYS.length];
+    const nextKey = ALL_ENGINE_KEYS[(idx >= 0 ? idx + 1 : 0) % ALL_ENGINE_KEYS.length];
     setSelectedKey(nextKey);
   };
 
@@ -253,10 +288,12 @@ export function PipelineBenchmarkModal({
             {/* Quick Engine Switcher Dropdown */}
             <select
               value={selectedKey}
-              onChange={(e) => setSelectedKey(e.target.value)}
-              disabled={isRunning}
+              onChange={(e) => {
+                stopActiveBenchmark();
+                setSelectedKey(e.target.value);
+              }}
               aria-label="Select inspection engine to benchmark"
-              className="h-8 rounded-lg bg-ink-card border border-ink-border text-xs px-2.5 text-slate-200 font-mono focus:outline-none focus:ring-1 focus:ring-signal-blue"
+              className="h-8 rounded-lg bg-white dark:bg-ink-card border border-slate-300 dark:border-ink-border text-xs px-2.5 text-slate-900 dark:text-slate-200 font-mono cursor-pointer focus:outline-none focus:ring-1 focus:ring-signal-blue"
             >
               {ALL_ENGINE_KEYS.map((k) => (
                 <option key={k} value={k}>
@@ -922,9 +959,10 @@ export function PipelineBenchmarkModal({
             <Button
               variant="outline"
               size="sm"
-              onClick={runBenchmark}
-              disabled={isRunning}
-              className="text-xs gap-1.5"
+              onClick={() => {
+                runBenchmark();
+              }}
+              className="text-xs gap-1.5 cursor-pointer select-none font-medium text-slate-800 dark:text-slate-100"
             >
               <RotateCcw className={cn("h-3.5 w-3.5", isRunning && "animate-spin")} />
               Re-run Benchmark
@@ -934,7 +972,7 @@ export function PipelineBenchmarkModal({
               variant="outline"
               size="sm"
               onClick={handleExportJson}
-              className="text-xs gap-1.5 hidden sm:inline-flex"
+              className="text-xs gap-1.5 hidden sm:inline-flex cursor-pointer select-none font-medium text-slate-800 dark:text-slate-100"
             >
               <Download className="h-3.5 w-3.5" />
               Export Dossier (.JSON)
@@ -946,8 +984,7 @@ export function PipelineBenchmarkModal({
               variant="outline"
               size="sm"
               onClick={handleNextEngine}
-              disabled={isRunning}
-              className="text-xs gap-1.5"
+              className="text-xs gap-1.5 cursor-pointer select-none font-semibold text-slate-800 dark:text-slate-100"
             >
               Next Engine
               <ArrowRight className="h-3.5 w-3.5" />
