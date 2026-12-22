@@ -13,6 +13,7 @@
 
 The live operational walkthrough video featured on the website (`19.2 MB` MP4) is tracked directly in this repository:
 
+- **GitHub Release (`v2.0.0`) Asset:** https://github.com/president1-GV/TrustGate-AI/releases/tag/v2.0.0 ([Download `TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4`](https://github.com/president1-GV/TrustGate-AI/releases/download/v2.0.0/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4))
 - **GitHub Video File:** [public/videos/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4](https://github.com/president1-GV/TrustGate-AI/blob/main/public/videos/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4)
 - **Direct Raw Video (MP4):** https://raw.githubusercontent.com/president1-GV/TrustGate-AI/main/public/videos/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4
 - **Interactive Player on Live Site:** https://trustgate-ai-ten.vercel.app/#demo-video
