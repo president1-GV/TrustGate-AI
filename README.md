@@ -9,6 +9,15 @@
 
 ---
 
+## Engineering Release Bulletin — Credential-Free Air-Gapped Demo Sandbox (`v2.0.0`)
+
+Published in [GitHub Release `v2.0.0`](https://github.com/president1-GV/TrustGate-AI/releases/tag/v2.0.0): **TRUSTGATE AI** provides a strictly isolated **Demo Sandbox Role (Offline Only)** entry path for evaluating the live dashboard without requiring operator credentials:
+
+- **Passwordless Persona Evaluation:** On https://trustgate-ai-ten.vercel.app/login, select **Officer**, **Supervisor**, **Admin**, or **Analyst** under **Demo Sandbox Role (Offline Only)** and click **Air-Gapped Standalone Mode (`Enter Air-Gap →`)**. No password is required; the client immediately initializes an offline IndexedDB sandbox session (`@trustgate.local`) and redirects directly to `/dashboard` for the selected role view.
+- **Zero-Trust Production Boundary:** This passwordless path applies exclusively to isolated local demo personas. Live Supabase accounts (**Station Accounts**) continue to require verified operator authentication enforced by Supabase Auth and PostgreSQL Row-Level Security (RLS).
+
+---
+
 ## Operational Walkthrough Video
 
 [![TRUSTGATE AI Live Operational Walkthrough](docs/assets/trustgate-walkthrough-preview.gif)](https://trustgate-ai-ten.vercel.app/#demo-video)
