@@ -69,11 +69,7 @@ export function SystemConnectivityBar() {
       if (typeof navigator !== "undefined" && navigator.onLine && effectiveOnline) {
         try {
           const dashboardSummary = await listCasesForDashboard();
-          if (
-            dashboardSummary &&
-            typeof dashboardSummary.totalCases === "number" &&
-            dashboardSummary.totalCases > 0
-          ) {
+          if (dashboardSummary && typeof dashboardSummary.totalCases === "number") {
             setDbStats({
               ...stats,
               totalCases: dashboardSummary.totalCases,

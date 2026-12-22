@@ -247,6 +247,7 @@ export function DashboardPage() {
   const { logout } = useAuth();
   const queryClient = useQueryClient();
   const [syncTick, setSyncTick] = React.useState(0);
+  const [isManualSyncing, setIsManualSyncing] = React.useState(false);
   const [syncNotice, setSyncNotice] = React.useState<{
     tone: "info" | "success" | "warning" | "error";
     text: string;
@@ -257,7 +258,7 @@ export function DashboardPage() {
       user?.email?.endsWith("@trustgate.local")
   );
   const isOfflineOrAirGap = isDashboardAirGap() || isLocalOnlyUser;
-  const { data, isLoading, isFetching, refetch, dataUpdatedAt } =
+  const { data, isLoading, refetch, dataUpdatedAt } =
     useQuery<DashboardSummary>({
       queryKey: ["dashboard"],
       queryFn: listCasesForDashboard,
@@ -627,6 +628,7 @@ export function DashboardPage() {
                 setSyncTick((t) => t + 1);
                 return;
               }
+              setIsManualSyncing(true);
               setSyncNotice(null);
               try {
                 await flushSyncQueue();
@@ -649,9 +651,11 @@ export function DashboardPage() {
                       ? `Live sync failed: ${err.message}`
                       : "Live sync failed. Check your connection and sign-in status.",
                 });
+              } finally {
+                setIsManualSyncing(false);
               }
             }}
-            disabled={isFetching}
+            disabled={isManualSyncing}
             className="group h-9 px-3.5 border-slate-300 dark:border-slate-700 hover:border-blue-500 text-slate-700 dark:text-slate-200 font-semibold shadow-xs hover:shadow-sm transition-all duration-200"
             title={
               isOfflineOrAirGap
@@ -662,11 +666,11 @@ export function DashboardPage() {
             <RefreshCw
               className={cn(
                 "h-3.5 w-3.5 mr-2 transition-transform duration-300",
-                isFetching ? "animate-spin text-blue-600 dark:text-blue-400" : "group-hover:rotate-180 text-slate-500 group-hover:text-blue-600 dark:group-hover:text-blue-400"
+                isManualSyncing ? "animate-spin text-blue-600 dark:text-blue-400" : "group-hover:rotate-180 text-slate-500 group-hover:text-blue-600 dark:group-hover:text-blue-400"
               )}
             />
             <span>
-              {isFetching
+              {isManualSyncing
                 ? isOfflineOrAirGap
                   ? "Refreshing Local..."
                   : "Syncing Database..."
