@@ -59,9 +59,21 @@ export function ReportsPage() {
 
   React.useEffect(() => {
     const caseParam = searchParams.get("caseId") || searchParams.get("case");
-    if (data && caseParam && !selectedReport) {
+    if (!data) return;
+    if (caseParam && !selectedReport) {
       const match = data.find((r) => r.case_id === caseParam || r.cases?.case_code === caseParam);
       if (match) setSelectedReport(match);
+      return;
+    }
+    if (selectedReport) {
+      const caseMatch = caseParam
+        ? data.find((r) => r.case_id === caseParam || r.cases?.case_code === caseParam)
+        : undefined;
+      const fresh = data.find((r) => r.id === selectedReport.id);
+      const next = caseMatch && caseMatch.id !== selectedReport.id ? caseMatch : fresh;
+      if (next && next !== selectedReport) {
+        setSelectedReport(next);
+      }
     }
   }, [data, searchParams, selectedReport]);
 

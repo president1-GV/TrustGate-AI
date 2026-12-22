@@ -36,6 +36,7 @@ import {
   type FaceForensicsResult,
 } from "@/lib/midvService";
 import { genCaseCode, uploadScreeningDocument } from "@/lib/supabase";
+import { emitLiveSyncEvents } from "@/lib/liveSyncEvents";
 import { useAuthStore } from "@/store/auth";
 import {
   BlockchainQueueWorker,
@@ -639,14 +640,11 @@ export function ScreeningProvider({ children }: { children: React.ReactNode }) {
               });
             } catch {}
 
-            if (typeof window !== "undefined") {
-              window.dispatchEvent(new CustomEvent("trustgate:case_saved", { detail: { caseId: savedCaseId, caseCode: generatedCaseCode } }));
-              window.dispatchEvent(new CustomEvent("cases_changed", { detail: { caseId: savedCaseId, caseCode: generatedCaseCode } }));
-              window.dispatchEvent(new CustomEvent("tg:db_updated", { detail: { caseId: savedCaseId, caseCode: generatedCaseCode } }));
-              try {
-                localStorage.setItem("tg:last_db_change", String(Date.now()));
-              } catch {}
-            }
+            emitLiveSyncEvents({
+              includeReportEvents: true,
+              detail: { caseId: savedCaseId, caseCode: generatedCaseCode },
+              broadcastType: "REPORT_SAVED",
+            });
           }
 
           addAuditEvent(

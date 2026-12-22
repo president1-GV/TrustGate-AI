@@ -33,7 +33,8 @@ import { Badge } from "@/components/ui/Badge";
 import { useAuthStore } from "@/store/auth";
 import { resolveUserBatchId } from "@/lib/personaBadges";
 import { cn } from "@/lib/utils";
-import { supabase, ensureAuthenticatedClient, fetchSecureBlobUrl } from "@/lib/supabase";
+import { supabase, ensureAuthenticatedClient, fetchSecureBlobUrl, subscribeToRealtimeTable } from "@/lib/supabase";
+import { subscribeToLiveSyncEvents } from "@/lib/liveSyncEvents";
 import { saveReport, saveScreeningCase, updateCaseStatus, isOfflineOrAirGap, fetchLiveAuditLogs, fetchCaseDetails, type CaseDetailBundle, type CaseStatus } from "@/lib/db";
 import { verifyWithMidvLlm, type MidvVerificationResult } from "@/lib/midvService";
 import { useScreeningContext } from "@/providers/ScreeningContext";
@@ -792,31 +793,14 @@ export function SihScreeningDashboard() {
       refreshDbCases();
     };
 
-    window.addEventListener("trustgate:case_saved", handleCaseUpdate);
-    window.addEventListener("cases_changed", handleCaseUpdate);
-    window.addEventListener("tg:db_updated", handleCaseUpdate);
-
-    let bc: BroadcastChannel | null = null;
-    try {
-      if (typeof BroadcastChannel !== "undefined") {
-        bc = new BroadcastChannel("trustgate_live_events");
-        bc.onmessage = () => handleCaseUpdate();
-      }
-    } catch {}
-
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === "tg:last_db_change") {
-        handleCaseUpdate();
-      }
-    };
-    window.addEventListener("storage", onStorage);
+    const unsubEvents = subscribeToLiveSyncEvents(handleCaseUpdate);
+    const unsubCasesRealtime = subscribeToRealtimeTable("sih-dashboard-cases", "cases", handleCaseUpdate);
+    const unsubReportsRealtime = subscribeToRealtimeTable("sih-dashboard-reports", "reports", handleCaseUpdate);
 
     return () => {
-      window.removeEventListener("trustgate:case_saved", handleCaseUpdate);
-      window.removeEventListener("cases_changed", handleCaseUpdate);
-      window.removeEventListener("tg:db_updated", handleCaseUpdate);
-      window.removeEventListener("storage", onStorage);
-      if (bc) bc.close();
+      unsubEvents();
+      unsubCasesRealtime();
+      unsubReportsRealtime();
     };
   }, [refreshDbCases]);
 
@@ -1832,6 +1816,7 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["cases"] }),
           queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+          queryClient.invalidateQueries({ queryKey: ["reports"] }),
           queryClient.invalidateQueries({ queryKey: ["audit"] }),
           queryClient.invalidateQueries({ queryKey: ["case", targetCaseUuid] }),
         ]);
@@ -3893,11 +3878,19 @@ OPTICAL & BIOMETRIC MEASUREMENTS:
                     await Promise.all([
                       queryClient.invalidateQueries({ queryKey: ["reports"] }),
                       queryClient.invalidateQueries({ queryKey: ["cases"] }),
+                      queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
                       queryClient.invalidateQueries({ queryKey: ["audit"] }),
                       ...(reportCaseUuid
                         ? [queryClient.invalidateQueries({ queryKey: ["case", reportCaseUuid] })]
                         : []),
+                      ...(currentCaseId && currentCaseId !== reportCaseUuid
+                        ? [queryClient.invalidateQueries({ queryKey: ["case", currentCaseId] })]
+                        : []),
                     ]);
+
+                    if (reportCaseUuid && !isOfflineOrAirGap()) {
+                      void loadCaseAndRunLlm(reportCaseUuid);
+                    }
 
                     setDbSavedNotice(`Report persisted to live PostgreSQL reports table for case ${currentCaseId}`);
                     setTimeout(() => setDbSavedNotice(null), 5000);

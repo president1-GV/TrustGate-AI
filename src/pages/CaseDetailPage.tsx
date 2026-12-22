@@ -60,7 +60,8 @@ import { Alert, AlertTitle, AlertDescription } from "@/components/ui/Alert";
 import { DocumentViewer } from "@/components/screening/DocumentViewer";
 import { createDocumentProvenance } from "@/lib/provenance";
 import { maskIdentifier } from "@/ai/profiles/documentProfiles";
-import { fetchSecureBlobUrl } from "@/lib/supabase";
+import { fetchSecureBlobUrl, subscribeToRealtimeTable } from "@/lib/supabase";
+import { subscribeToLiveSyncEvents } from "@/lib/liveSyncEvents";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
 import { validateRiskOverrideRequest } from "@/lib/security";
 import {
@@ -313,6 +314,34 @@ export function CaseDetailPage() {
     enabled: !!id,
   });
 
+  // Live automatic synchronization: refresh Case Study when backend cases, reports, findings, or audits change
+  const resolvedCaseUuid = data?.row?.id;
+  React.useEffect(() => {
+    if (!id) return;
+    const syncCaseDetail = () => {
+      qc.invalidateQueries({ queryKey: ["case", id] });
+      if (resolvedCaseUuid && resolvedCaseUuid !== id) {
+        qc.invalidateQueries({ queryKey: ["case", resolvedCaseUuid] });
+      }
+      qc.invalidateQueries({ queryKey: ["reports"] });
+      qc.invalidateQueries({ queryKey: ["audit"] });
+    };
+
+    const unsubEvents = subscribeToLiveSyncEvents(syncCaseDetail);
+    const unsubReports = subscribeToRealtimeTable(`case-detail-reports-${id}`, "reports", syncCaseDetail);
+    const unsubCases = subscribeToRealtimeTable(`case-detail-cases-${id}`, "cases", syncCaseDetail);
+    const unsubAudits = subscribeToRealtimeTable(`case-detail-audits-${id}`, "audit_logs", syncCaseDetail);
+    const unsubFindings = subscribeToRealtimeTable(`case-detail-findings-${id}`, "findings", syncCaseDetail);
+
+    return () => {
+      unsubEvents();
+      unsubReports();
+      unsubCases();
+      unsubAudits();
+      unsubFindings();
+    };
+  }, [id, resolvedCaseUuid, qc]);
+
   const caseDbId = data?.row?.id || id;
   const { data: blockchainAnchor } = useQuery({
     queryKey: ["case-blockchain-anchor", caseDbId],
@@ -353,10 +382,20 @@ export function CaseDetailPage() {
     }
   }, [searchParams, location.state]);
 
-  // Sync reportPreview when reports are loaded in the bundle
+  // Sync reportPreview automatically whenever live backend reports load or update
   React.useEffect(() => {
-    if (data?.reports && data.reports.length > 0 && !reportPreview) {
-      const latest = data.reports[0];
+    const latest = data?.reports?.[0];
+    if (!latest) {
+      if (reportPreview !== null) {
+        setReportPreview(null);
+      }
+      return;
+    }
+    if (
+      !reportPreview ||
+      reportPreview.id !== latest.id ||
+      reportPreview.createdAt !== latest.created_at
+    ) {
       setReportPreview({ id: latest.id, createdAt: latest.created_at });
     }
   }, [data?.reports, reportPreview]);
@@ -444,15 +483,23 @@ export function CaseDetailPage() {
         },
         disclaimer: REPORT_DISCLAIMER,
       };
+      const targetCaseId = data.row.id || id;
       const reportId = await saveReport({
-        caseId: id,
+        caseId: targetCaseId,
         generatedBy: user.id,
         payload,
         format: "json",
       });
-      qc.invalidateQueries({ queryKey: ["reports"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["reports"] }),
+        qc.invalidateQueries({ queryKey: ["case", id] }),
+        ...(targetCaseId !== id ? [qc.invalidateQueries({ queryKey: ["case", targetCaseId] })] : []),
+        qc.invalidateQueries({ queryKey: ["cases"] }),
+        qc.invalidateQueries({ queryKey: ["dashboard"] }),
+        qc.invalidateQueries({ queryKey: ["audit"] }),
+      ]);
       setReportPreview({ id: reportId, createdAt: new Date().toISOString() });
-      setToast({ tone: "ok", msg: "Report generated. Ready to print." });
+      setToast({ tone: "ok", msg: "Report generated and synchronized. Ready to print." });
     } catch (e: any) {
       setToast({ tone: "err", msg: e?.message ?? "Report generation failed" });
     } finally {

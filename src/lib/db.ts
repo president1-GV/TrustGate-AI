@@ -35,6 +35,7 @@ import {
 } from "./blockchain";
 import { getCachedModelEvaluations } from "./benchmarkEngine";
 import { getUserScannedSpecimens, registerUserScannedSpecimen } from "./specimenResolver";
+import { emitLiveSyncEvents } from "./liveSyncEvents";
 
 export function isOfflineOrAirGap(): boolean {
   const offline = typeof navigator !== "undefined" && !navigator.onLine;
@@ -651,29 +652,38 @@ export async function saveScreeningCase(params: {
 
   const caseId = fnRes.caseId;
   const documentId = fnRes.documentId || `DOC-${caseCode}`;
+  let reportId = fnRes.reportId ?? null;
 
-  saveScreeningCaseOffline({ ...params, caseCode }).catch(() => {});
-
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("trustgate:case_saved", { detail: { caseId, caseCode } }));
-    if (fnRes.reportId) {
-      window.dispatchEvent(new CustomEvent("trustgate:report_saved", { detail: { caseId, caseCode, reportId: fnRes.reportId } }));
-      window.dispatchEvent(new CustomEvent("reports_changed", { detail: { caseId, caseCode, reportId: fnRes.reportId } }));
-    }
-    window.dispatchEvent(new CustomEvent("cases_changed", { detail: { caseId, caseCode } }));
-    window.dispatchEvent(new CustomEvent("tg:db_updated", { detail: { caseId, caseCode } }));
+  if (caseId && !reportId && !isOfflineOrAirGap()) {
     try {
-      localStorage.setItem("tg:last_db_change", String(Date.now()));
-      if (typeof BroadcastChannel !== "undefined") {
-        const bc = new BroadcastChannel("trustgate_live_events");
-        bc.postMessage({ type: "case_saved", caseId, caseCode, timestamp: Date.now() });
-        if (fnRes.reportId) {
-          bc.postMessage({ type: "report_saved", caseId, caseCode, reportId: fnRes.reportId, timestamp: Date.now() });
-        }
-        bc.close();
+      const recovered = await invokeAuthorizedFunction<{ reportId?: string }>(
+        "generate-report",
+        { caseId, format: "json" }
+      );
+      if (recovered?.reportId) {
+        reportId = recovered.reportId;
       }
-    } catch {}
+    } catch (repErr) {
+      console.warn("[TrustGate DB] Automatic report fallback note:", repErr);
+    }
   }
+
+  saveScreeningCaseOffline({
+    ...params,
+    caseId,
+    reportId: reportId ?? undefined,
+    skipSyncQueue: true,
+    autoGenerateReport: Boolean(reportId),
+    caseCode,
+  }).catch(() => {});
+  removeSyncQueueItemByCaseId(caseCode).catch(() => {});
+  removeSyncQueueItemByCaseId(caseId).catch(() => {});
+
+  emitLiveSyncEvents({
+    includeReportEvents: Boolean(reportId),
+    detail: { caseId, caseCode, reportId },
+    broadcastType: reportId ? "REPORT_SAVED" : "CASE_SAVED",
+  });
 
   try {
     const docHash = result.provenance?.documentHash || "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -840,7 +850,8 @@ export async function fetchCaseDetails(
           .order("created_at", { ascending: true }),
         supabase.from("reports")
           .select("id,generated_by,format,payload,created_at")
-          .eq("case_id", targetCaseId),
+          .eq("case_id", targetCaseId)
+          .order("created_at", { ascending: false }),
         supabase.from("audit_logs")
           .select(
             "id,actor_id,action,case_id,event_type,result,metadata,created_at,actor:profiles!audit_logs_actor_id_fkey(id,display_name)"
@@ -1438,6 +1449,12 @@ export async function updateCaseStatus(params: {
     }).catch(() => {});
 
     updateCaseStatusOffline(params).catch(() => {});
+
+    emitLiveSyncEvents({
+      includeReportEvents: true,
+      detail: { caseId },
+      broadcastType: "CASE_UPDATED",
+    });
   }
 }
 

@@ -26,6 +26,7 @@ import { SEED_CASES } from "./seedCases";
 import { resolveSpecimenUrl, getUserScannedSpecimens, registerUserScannedSpecimen } from "./specimenResolver";
 import { AUTHORITATIVE_CASES_SNAPSHOT } from "./databaseSnapshot";
 import { resolveValidActorId } from "./security";
+import { emitLiveSyncEvents } from "./liveSyncEvents";
 
 const DB_NAME = "trustgate_realtime_offline_db";
 const DB_VERSION = 1;
@@ -146,41 +147,17 @@ function genId(): string {
 }
 
 function notifyDbChange() {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("tg:db_updated"));
-    window.dispatchEvent(new CustomEvent("trustgate:case_saved"));
-    window.dispatchEvent(new CustomEvent("cases_changed"));
-    window.dispatchEvent(new CustomEvent("trustgate:audit_log_added"));
-    window.dispatchEvent(new CustomEvent("audit_logs_changed"));
-    try {
-      localStorage.setItem("tg:last_db_change", String(Date.now()));
-      localStorage.setItem("tg:last_audit_change", String(Date.now()));
-    } catch {}
-    try {
-      if (typeof BroadcastChannel !== "undefined") {
-        const bc = new BroadcastChannel("trustgate_live_events");
-        bc.postMessage({
-          type: "DB_UPDATED",
-          ts: Date.now(),
-        });
-        setTimeout(() => { try { bc.close(); } catch {} }, 1000);
-      }
-      if (typeof BroadcastChannel !== "undefined") {
-        const abc = new BroadcastChannel("trustgate_audit_channel");
-        abc.postMessage({
-          type: "AUDIT_UPDATED",
-          ts: Date.now(),
-        });
-        setTimeout(() => { try { abc.close(); } catch {} }, 1000);
-      }
-    } catch {}
-  }
+  emitLiveSyncEvents({ includeReportEvents: true, includeAuditEvents: true });
 }
 
 /**
  * Save screening case directly to local IndexedDB.
  */
 export async function saveScreeningCaseOffline(params: {
+  caseId?: string;
+  reportId?: string;
+  skipSyncQueue?: boolean;
+  autoGenerateReport?: boolean;
   userId: string;
   caseCode: string;
   result: FullPipelineResult;
@@ -210,11 +187,12 @@ export async function saveScreeningCaseOffline(params: {
     }
   });
 
-  const caseId = existingCaseId || genId();
+  const caseId = params.caseId || existingCaseId || genId();
   const documentId = genId();
   const ocrResultId = genId();
   const tamperingResultId = genId();
   const riskId = genId();
+  const reportId = params.reportId || genId();
   const now = new Date().toISOString();
 
   const riskLevel = params.result?.risk?.level ?? "LOW";
@@ -411,6 +389,38 @@ export async function saveScreeningCaseOffline(params: {
     actor: { display_name: "Field Officer (Local Station)" },
   };
 
+  const autoReportRow =
+    params.autoGenerateReport !== false
+      ? {
+          id: reportId,
+          case_id: caseId,
+          generated_by: params.userId,
+          format: "json",
+          payload: {
+            reportId,
+            case: {
+              id: caseId,
+              caseCode: params.caseCode,
+              documentType: docType,
+              countryCode: params.countryCode ?? null,
+              riskScore,
+              riskLevel,
+              status: "UNDER_REVIEW",
+              createdAt: now,
+            },
+            executive_summary: `Automated screening report for ${docType.toUpperCase()} (${params.caseCode}). Risk ${riskLevel} (${riskScore}/100); action: ${params.result?.risk?.recommendedAction ?? "STANDARD_INSPECTION"}.`,
+            sections: {
+              documents: [{ ...docRow, ocr: { ...ocrRow, fields: ocrFieldRows }, mrz: mrzRow, tampering: tampRow, face: faceRow }],
+              risk: riskRow,
+              findings: findingRows,
+            },
+            generatedAt: now,
+          },
+          storage_url: params.storageUrl ?? null,
+          created_at: now,
+        }
+      : null;
+
   // Perform transactional atomic write to IndexedDB using .put to avoid duplicate key errors
   await new Promise<void>((resolve, reject) => {
     try {
@@ -428,6 +438,7 @@ export async function saveScreeningCaseOffline(params: {
           "risk_scores",
           "risk_factors",
           "findings",
+          "reports",
           "audit_logs",
           "sync_queue",
         ],
@@ -438,6 +449,9 @@ export async function saveScreeningCaseOffline(params: {
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error("Transaction aborted"));
 
+      if (existingCaseId && params.caseId && existingCaseId !== params.caseId) {
+        tx.objectStore("cases").delete(existingCaseId);
+      }
       tx.objectStore("cases").put(caseRow);
       tx.objectStore("documents").put(docRow);
       if (params.storageUrl) {
@@ -460,16 +474,21 @@ export async function saveScreeningCaseOffline(params: {
       tx.objectStore("risk_scores").put(riskRow);
       riskFactorRows.forEach((r) => tx.objectStore("risk_factors").put(r));
       findingRows.forEach((r) => tx.objectStore("findings").put(r));
+      if (autoReportRow) {
+        tx.objectStore("reports").put(autoReportRow);
+      }
       tx.objectStore("audit_logs").put(auditRow);
 
-      // Enqueue for cloud sync when connection returns
-      tx.objectStore("sync_queue").put({
-        id: genId(),
-        type: "CASE_CREATED",
-        case_id: caseId,
-        payload: params,
-        created_at: now,
-      });
+      // Enqueue for cloud sync when offline / Air-Gap (skip when already persisted online)
+      if (!params.skipSyncQueue) {
+        tx.objectStore("sync_queue").put({
+          id: genId(),
+          type: "CASE_CREATED",
+          case_id: caseId,
+          payload: params,
+          created_at: now,
+        });
+      }
     } catch (txErr) {
       reject(txErr);
     }
@@ -955,10 +974,12 @@ export async function fetchCaseDetailsOffline(caseId: string): Promise<CaseDetai
         findings = matchedSync.payload.result.findings;
       }
 
-      // 7. Reports
-      const reports = allReports.filter(
-        (r) => r.case_id === targetCaseId || r.case_id === cleanId || r.case_id === caseId
-      );
+      // 7. Reports (newest first)
+      const reports = allReports
+        .filter(
+          (r) => r.case_id === targetCaseId || r.case_id === cleanId || r.case_id === caseId
+        )
+        .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
 
       // 8. Audits
       let audits = allAudits.filter(
@@ -1514,6 +1535,8 @@ export async function updateCaseStatusOffline(params: {
  * Save report offline in IndexedDB.
  */
 export async function saveReportOffline(params: {
+  reportId?: string;
+  skipSyncQueue?: boolean;
   caseId: string;
   generatedBy: string;
   payload: unknown;
@@ -1521,7 +1544,7 @@ export async function saveReportOffline(params: {
   storageUrl?: string;
 }): Promise<string> {
   const db = await getDb();
-  const id = genId();
+  const id = params.reportId || genId();
   const now = new Date().toISOString();
 
   await new Promise<void>((resolve, reject) => {
@@ -1529,7 +1552,7 @@ export async function saveReportOffline(params: {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
 
-    tx.objectStore("reports").add({
+    tx.objectStore("reports").put({
       id,
       case_id: params.caseId,
       generated_by: params.generatedBy,
@@ -1539,13 +1562,18 @@ export async function saveReportOffline(params: {
       created_at: now,
     });
 
-    tx.objectStore("sync_queue").add({
-      id: genId(),
-      type: "REPORT_CREATED",
-      report_id: id,
-      payload: params,
-      created_at: now,
-    });
+    const isOfflineMode =
+      (typeof navigator !== "undefined" && !navigator.onLine) ||
+      (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+    if (!params.skipSyncQueue && isOfflineMode) {
+      tx.objectStore("sync_queue").put({
+        id: genId(),
+        type: "REPORT_CREATED",
+        report_id: id,
+        payload: params,
+        created_at: now,
+      });
+    }
   });
 
   notifyDbChange();
@@ -1840,9 +1868,28 @@ export async function syncLocalDbWithRemote(): Promise<number> {
               aTx.onerror = () => resolveAudit();
             });
           }
+
+          const rRes = await supabase
+            .from("reports")
+            .select("id,case_id,generated_by,format,payload,storage_url,created_at")
+            .order("created_at", { ascending: false })
+            .limit(250);
+          if (rRes.error) {
+            console.warn("[TrustGate Offline DB] Remote reports fetch error:", rRes.error.message);
+          } else if (rRes.data && rRes.data.length > 0) {
+            await new Promise<void>((resolveReports) => {
+              const rTx = db.transaction(["reports"], "readwrite");
+              const rStore = rTx.objectStore("reports");
+              for (const rRow of rRes.data) {
+                rStore.put(rRow);
+              }
+              rTx.oncomplete = () => resolveReports();
+              rTx.onerror = () => resolveReports();
+            });
+          }
         }
       } catch (aErr) {
-        console.warn("[TrustGate Offline DB] Remote audit_logs sync note:", aErr);
+        console.warn("[TrustGate Offline DB] Remote audit_logs/reports sync note:", aErr);
       }
     }
 
@@ -1973,6 +2020,35 @@ export async function flushSyncQueue(): Promise<{ synced: number; failed: number
             .from("cases")
             .update(item.patch)
             .or(`id.eq.${item.case_id},case_code.eq.${item.case_id}`);
+        } else if (item.type === "REPORT_CREATED" && item.payload) {
+          const { supabase, ensureAuthenticatedClient, invokeAuthorizedFunction } = await import("./supabase");
+          const token = await ensureAuthenticatedClient();
+          if (!token) {
+            failed++;
+            continue;
+          }
+          const rp = item.payload;
+          let targetCaseUuid = typeof rp.caseId === "string" ? rp.caseId : "";
+          const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+          if (!uuidRegex.test(targetCaseUuid) && targetCaseUuid) {
+            const { data: resolvedCase } = await supabase
+              .from("cases")
+              .select("id")
+              .eq("case_code", targetCaseUuid)
+              .maybeSingle();
+            targetCaseUuid = resolvedCase?.id ?? "";
+          }
+          if (!uuidRegex.test(targetCaseUuid)) {
+            failed++;
+            continue;
+          }
+          await invokeAuthorizedFunction("generate-report", {
+            caseId: targetCaseUuid,
+            format: rp.format ?? "json",
+            storageUrl: rp.storageUrl,
+            storageKey: rp.storageKey,
+            storageBucket: rp.storageBucket,
+          });
         }
 
         // Delete from sync_queue after successful synchronization

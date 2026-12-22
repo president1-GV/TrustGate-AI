@@ -7,6 +7,7 @@ import { ThemeProvider } from "@/providers/ThemeProvider";
 import { ScreeningProvider } from "@/providers/ScreeningContext";
 import { SecurityErrorBoundary } from "@/components/common/SecurityErrorBoundary";
 import { AppRouter } from "@/router";
+import { subscribeToLiveSyncEvents } from "@/lib/liveSyncEvents";
 import "@/index.css";
 
 const queryClient = new QueryClient({
@@ -21,24 +22,14 @@ const queryClient = new QueryClient({
 
 // Real-time automatic query synchronization across tabs and events
 if (typeof window !== "undefined") {
-  const invalidateAllCaseQueries = () => {
+  subscribeToLiveSyncEvents(() => {
     queryClient.invalidateQueries({ queryKey: ["cases"] });
+    queryClient.invalidateQueries({ queryKey: ["case"] });
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["reports"] });
+    queryClient.invalidateQueries({ queryKey: ["audit"] });
     queryClient.invalidateQueries({ queryKey: ["screening_cases"] });
-  };
-  window.addEventListener("trustgate:case_saved", invalidateAllCaseQueries);
-  window.addEventListener("cases_changed", invalidateAllCaseQueries);
-  window.addEventListener("tg:db_updated", invalidateAllCaseQueries);
-  window.addEventListener("storage", (e) => {
-    if (e.key === "tg:last_db_change") invalidateAllCaseQueries();
   });
-  if (typeof BroadcastChannel !== "undefined") {
-    try {
-      const bc = new BroadcastChannel("trustgate_live_events");
-      bc.onmessage = () => invalidateAllCaseQueries();
-    } catch {}
-  }
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

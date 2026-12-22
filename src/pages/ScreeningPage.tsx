@@ -47,6 +47,7 @@ import {
   type FaceForensicsResult,
 } from "@/lib/midvService";
 import { PIPELINE_STEPS, runPipeline } from "@/ai/pipeline/orchestrator";
+import { emitLiveSyncEvents } from "@/lib/liveSyncEvents";
 import { maskIdentifier } from "@/ai/profiles/documentProfiles";
 import { useAuthStore } from "@/store/auth";
 import {
@@ -690,20 +691,21 @@ export function ScreeningPage() {
               image_url: dUrl || storage?.url || "",
             });
 
-            // Instantly invalidate TanStack queries so cases, dashboard, and reports refresh everywhere
+            // Instantly invalidate TanStack queries so cases, case study, dashboard, reports, and audit refresh everywhere
             queryClient.invalidateQueries({ queryKey: ["cases"] });
+            if (chk.caseId) {
+              queryClient.invalidateQueries({ queryKey: ["case", chk.caseId] });
+            }
             queryClient.invalidateQueries({ queryKey: ["dashboard"] });
             queryClient.invalidateQueries({ queryKey: ["reports"] });
+            queryClient.invalidateQueries({ queryKey: ["audit"] });
 
-            // Dispatch global case saved and db updated events for live dashboards
-            if (typeof window !== "undefined") {
-              window.dispatchEvent(new CustomEvent("trustgate:case_saved", { detail: { caseId: chk.caseId, caseCode: chk.caseCode } }));
-              window.dispatchEvent(new CustomEvent("cases_changed", { detail: { caseId: chk.caseId, caseCode: chk.caseCode } }));
-              window.dispatchEvent(new CustomEvent("tg:db_updated", { detail: { caseId: chk.caseId, caseCode: chk.caseCode } }));
-              try {
-                localStorage.setItem("tg:last_db_change", String(Date.now()));
-              } catch {}
-            }
+            // Dispatch global case/report saved and db updated events for live dashboards & open case studies
+            emitLiveSyncEvents({
+              includeReportEvents: true,
+              detail: { caseId: chk.caseId, caseCode: chk.caseCode },
+              broadcastType: "REPORT_SAVED",
+            });
           }
         })
         .catch((chkErr) => console.warn("[TrustGate DB] Camera auto-checkin notice:", chkErr))
@@ -920,20 +922,19 @@ export function ScreeningPage() {
                 image_url: currentDataUrlRef.current || url,
               });
 
-              // Instantly invalidate TanStack queries so cases, dashboard, and reports refresh everywhere
+              // Instantly invalidate TanStack queries so cases, case study, dashboard, reports, and audit refresh everywhere
               queryClient.invalidateQueries({ queryKey: ["cases"] });
+              queryClient.invalidateQueries({ queryKey: ["case", chk.caseId] });
               queryClient.invalidateQueries({ queryKey: ["dashboard"] });
               queryClient.invalidateQueries({ queryKey: ["reports"] });
+              queryClient.invalidateQueries({ queryKey: ["audit"] });
 
-              // Dispatch global case saved and db updated events for live dashboards
-              if (typeof window !== "undefined") {
-                window.dispatchEvent(new CustomEvent("trustgate:case_saved", { detail: { caseId: chk.caseId, caseCode: chk.caseCode } }));
-                window.dispatchEvent(new CustomEvent("cases_changed", { detail: { caseId: chk.caseId, caseCode: chk.caseCode } }));
-                window.dispatchEvent(new CustomEvent("tg:db_updated", { detail: { caseId: chk.caseId, caseCode: chk.caseCode } }));
-                try {
-                  localStorage.setItem("tg:last_db_change", String(Date.now()));
-                } catch {}
-              }
+              // Dispatch global case/report saved and db updated events for live dashboards & open case studies
+              emitLiveSyncEvents({
+                includeReportEvents: true,
+                detail: { caseId: chk.caseId, caseCode: chk.caseCode },
+                broadcastType: "REPORT_SAVED",
+              });
             }
           }
         })
