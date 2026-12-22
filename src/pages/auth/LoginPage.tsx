@@ -253,7 +253,7 @@ export function LoginPage() {
               <Input
                 id="email"
                 type="email"
-                placeholder="officer@trustgate.ai"
+                placeholder="live.officer@trustgate.internal"
                 autoComplete="email"
                 className="h-10 text-sm border-slate-300 dark:border-ink-border focus:border-signal-blue"
                 {...register("email")}
@@ -342,10 +342,10 @@ export function LoginPage() {
             </div>
             <div className="grid grid-cols-2 gap-2">
               {[
-                { label: "Officer", email: "officer@trustgate.ai", batchId: "FO-8921", desc: "Screening & Verification" },
-                { label: "Supervisor", email: "supervisor@trustgate.ai", batchId: "SUP-4402", desc: "All Cases & Risk Override" },
-                { label: "Admin", email: "admin@trustgate.ai", batchId: "ADM-001", desc: "Full Access & Security Center" },
-                { label: "Analyst", email: "analyst@trustgate.ai", batchId: "FOR-1109", desc: "Read-only Analytics" },
+                { label: "Officer", email: "live.officer@trustgate.internal", batchId: "FO-8921", desc: "Screening & Verification" },
+                { label: "Supervisor", email: "live.supervisor@trustgate.internal", batchId: "SUP-4402", desc: "All Cases & Risk Override" },
+                { label: "Admin", email: "live.admin@trustgate.internal", batchId: "ADM-001", desc: "Full Access & Security Center" },
+                { label: "Analyst", email: "live.analyst@trustgate.internal", batchId: "FOR-1109", desc: "Read-only Analytics" },
               ].map((persona) => (
                 <button
                   key={persona.label}

@@ -325,7 +325,7 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
 
       expect(localStorage.getItem("tg_simulate_airgap")).toBeNull();
       expect(airgapEvents.length).toBeGreaterThanOrEqual(1);
-      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("officer@trustgate.ai");
+      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("live.officer@trustgate.internal");
       expect(document.activeElement).toBe(screen.getByLabelText(/^Password$/i));
       expect(screen.queryByText(/Authentication failed/i)).not.toBeInTheDocument();
       expect(screen.getByText(/Live Station Account Ready/i)).toBeInTheDocument();
@@ -369,7 +369,7 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       await act(async () => {
         fireEvent.click(supervisorBtn);
       });
-      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("supervisor@trustgate.ai");
+      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("live.supervisor@trustgate.internal");
       expect(localStorage.getItem("tg_simulate_airgap")).toBeNull();
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
 
@@ -377,7 +377,7 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       await act(async () => {
         fireEvent.click(adminBtn);
       });
-      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("admin@trustgate.ai");
+      expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe("live.admin@trustgate.internal");
       expect(localStorage.getItem("tg_simulate_airgap")).toBeNull();
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
       expect(signInSpy).not.toHaveBeenCalled();
