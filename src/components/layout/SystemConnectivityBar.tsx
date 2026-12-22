@@ -52,6 +52,7 @@ export function SystemConnectivityBar() {
     provider: "Client-Side Neural Heuristic Engine",
     version: "FaceForensics++ c23 & MIDV-2020",
   });
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
 
   const effectiveAirGap = simulatedAirGap || isLocalSessionOnly;
   const effectiveOnline = isAuthenticated && isOnline && !effectiveAirGap;
@@ -291,19 +292,29 @@ export function SystemConnectivityBar() {
 
         <button
           type="button"
+          disabled={isRefreshing}
           onClick={async () => {
-            if (effectiveOnline) {
-              try {
+            setIsRefreshing(true);
+            try {
+              if (effectiveOnline) {
                 await flushSyncQueue();
-              } catch {}
+              }
+              await Promise.all([refreshDbStats(), checkEngine()]);
+            } catch {
+              /* noop */
+            } finally {
+              setIsRefreshing(false);
             }
-            refreshDbStats();
-            checkEngine();
           }}
-          className="h-7 w-7 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer shadow-xs"
-          title="Refresh system status and flush sync queue"
+          className="h-7 w-7 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer shadow-xs disabled:opacity-60"
+          title={
+            effectiveOnline
+              ? "Refresh system status and flush sync queue"
+              : "Refresh local IndexedDB status and AI engine check"
+          }
+          aria-label="Refresh system status"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
+          <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin text-signal-blue")} />
         </button>
       </div>
     </div>

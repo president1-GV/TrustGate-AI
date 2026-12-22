@@ -137,10 +137,11 @@ export function CasesPage() {
     };
   }, [refetch]);
 
+  const isOfflineOrAirGap =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+
   const liveCases = React.useMemo(() => {
-    const isOfflineOrAirGap =
-      (typeof navigator !== "undefined" && !navigator.onLine) ||
-      (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
     const userScanned = isOfflineOrAirGap ? getUserScannedSpecimens() : [];
     const remoteCases = data ?? [];
     const list: CaseRow[] = [];
@@ -217,7 +218,7 @@ export function CasesPage() {
     // Sort strictly by created_at DESC so newest scans appear at Row 1
     list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     return list;
-  }, [data, riskFilter, statusFilter, searchDebounced, dateFrom, dateTo, syncTick]);
+  }, [data, riskFilter, statusFilter, searchDebounced, dateFrom, dateTo, syncTick, isOfflineOrAirGap]);
 
   function resetFilters() {
     setRiskFilter("ALL");

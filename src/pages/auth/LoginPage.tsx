@@ -421,7 +421,7 @@ export function LoginPage() {
                   <div className="text-left min-w-0">
                     <div className="text-xs font-bold text-amber-900 dark:text-amber-300">Air-Gapped Standalone Mode</div>
                     <div className="text-[10px] text-amber-800/80 dark:text-amber-200/70 font-medium truncate">
-                      100% Offline Biometrics &amp; Local IndexedDB Sandbox
+                      Local IndexedDB Sandbox Only · No Live Backend Data
                     </div>
                   </div>
                 </div>

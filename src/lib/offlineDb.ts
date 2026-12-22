@@ -1675,12 +1675,20 @@ export async function syncLocalDbWithRemote(): Promise<number> {
     const db = await getDb();
     let remoteCases: any[] = [];
 
-    // If online AND authenticated with an active session, fetch authoritative cases from PostgreSQL
-    if (typeof navigator !== "undefined" && navigator.onLine) {
+    // If online, NOT in simulated Air-Gap, AND authenticated with a valid/refreshed JWT, fetch authoritative cases from PostgreSQL
+    const isSimulatedAirGap = (() => {
       try {
-        const { supabase } = await import("./supabase");
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session?.access_token) {
+        return typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true";
+      } catch {
+        return false;
+      }
+    })();
+
+    if (typeof navigator !== "undefined" && navigator.onLine && !isSimulatedAirGap) {
+      try {
+        const { supabase, ensureAuthenticatedClient } = await import("./supabase");
+        const token = await ensureAuthenticatedClient();
+        if (token) {
           const res = await supabase
             .from("cases")
             .select(
@@ -1688,7 +1696,9 @@ export async function syncLocalDbWithRemote(): Promise<number> {
             )
             .order("created_at", { ascending: false })
             .limit(1000);
-          if (res.data && res.data.length > 0) {
+          if (res.error) {
+            console.warn("[TrustGate Offline DB] Remote cases fetch error:", res.error.message);
+          } else if (res.data && res.data.length > 0) {
             remoteCases = res.data.map((r) => ({
               ...r,
               image_url: r.storage_url ?? null,
@@ -1806,18 +1816,20 @@ export async function syncLocalDbWithRemote(): Promise<number> {
       tx.onerror = () => reject(tx.error);
     });
 
-    // Also sync remote audit_logs into IndexedDB when authenticated so local DB has 100% of audit history
-    if (typeof navigator !== "undefined" && navigator.onLine) {
+    // Also sync remote audit_logs into IndexedDB when online & authenticated so local DB mirrors audit history
+    if (typeof navigator !== "undefined" && navigator.onLine && !isSimulatedAirGap) {
       try {
-        const { supabase } = await import("./supabase");
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session?.access_token) {
+        const { supabase, ensureAuthenticatedClient } = await import("./supabase");
+        const token = await ensureAuthenticatedClient();
+        if (token) {
           const aRes = await supabase
             .from("audit_logs")
             .select("id,actor_id,action,case_id,event_type,result,metadata,created_at")
             .order("created_at", { ascending: false })
             .limit(300);
-          if (aRes.data && aRes.data.length > 0) {
+          if (aRes.error) {
+            console.warn("[TrustGate Offline DB] Remote audit_logs fetch error:", aRes.error.message);
+          } else if (aRes.data && aRes.data.length > 0) {
             await new Promise<void>((resolveAudit) => {
               const aTx = db.transaction(["audit_logs"], "readwrite");
               const aStore = aTx.objectStore("audit_logs");

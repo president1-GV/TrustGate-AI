@@ -49,6 +49,7 @@ import {
 } from "@/lib/db";
 import { DocumentThumbnail } from "@/components/common/DocumentThumbnail";
 import { useAuthStore } from "@/store/auth";
+import { useAuth } from "@/providers/AuthProvider";
 
 function isDashboardAirGap(): boolean {
   const offline = typeof navigator !== "undefined" && !navigator.onLine;
@@ -242,15 +243,27 @@ function StatCard({
 /* ─── Dashboard Page ─── */
 export function DashboardPage() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const user = useAuthStore((s) => s.user);
+  const { logout } = useAuth();
   const queryClient = useQueryClient();
   const [syncTick, setSyncTick] = React.useState(0);
+  const [syncNotice, setSyncNotice] = React.useState<{
+    tone: "info" | "success" | "warning" | "error";
+    text: string;
+  } | null>(null);
+  const isLocalOnlyUser = Boolean(
+    user?.name?.includes("Demo Sandbox") ||
+      user?.name?.includes("Air-Gap") ||
+      user?.email?.endsWith("@trustgate.local")
+  );
+  const isOfflineOrAirGap = isDashboardAirGap() || isLocalOnlyUser;
   const { data, isLoading, isFetching, refetch, dataUpdatedAt } =
     useQuery<DashboardSummary>({
       queryKey: ["dashboard"],
       queryFn: listCasesForDashboard,
       enabled: isAuthenticated,
       staleTime: 0,
-      refetchInterval: isAuthenticated ? 3_000 : false,
+      refetchInterval: isAuthenticated && !isOfflineOrAirGap ? 3_000 : false,
     });
 
   // Real-time WebSocket connection and window event updates for instant sync
@@ -329,10 +342,6 @@ export function DashboardPage() {
   const documentTypes = data?.documentTypes ?? [];
   const statusFlow = data?.statusFlow ?? [];
 
-  const isOfflineOrAirGap =
-    (typeof navigator !== "undefined" && !navigator.onLine) ||
-    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
-
   const liveRecentCases = React.useMemo(() => {
     const userScanned = isOfflineOrAirGap ? getUserScannedSpecimens() : [];
     const dbCases = data?.recentCases ?? [];
@@ -384,7 +393,7 @@ export function DashboardPage() {
       existingCodes.add(c.case_code);
       existingIds.add(c.id);
 
-      const resolved = isDashboardAirGap()
+      const resolved = isOfflineOrAirGap
         ? resolveSpecimenUrl(c.storage_url || c.image_url, c.case_code, c.document_type)
         : sanitizeMediaUrl(c.storage_url || c.image_url);
       list.push({
@@ -400,7 +409,7 @@ export function DashboardPage() {
     );
 
     return list.slice(0, 10);
-  }, [data?.recentCases, syncTick]);
+  }, [data?.recentCases, syncTick, isOfflineOrAirGap]);
 
   const userScannedList = isOfflineOrAirGap ? getUserScannedSpecimens() : [];
   const dbCodes = new Set((data?.recentCases ?? []).map((c) => c.case_code));
@@ -428,7 +437,7 @@ export function DashboardPage() {
       accent: "sky",
       label: "Total Cases",
       value: displayTotalCases.toLocaleString(),
-      subValue: isDashboardAirGap() ? "Local Offline Sandbox" : "Live Supabase DB",
+      subValue: isOfflineOrAirGap ? "Local Offline Sandbox" : "Live Supabase DB",
       badge: {
         text: "PERSISTED",
         variant: "sky",
@@ -566,7 +575,7 @@ export function DashboardPage() {
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
               <span>Command Center</span>
             </h1>
-            {isDashboardAirGap() ? (
+            {isOfflineOrAirGap ? (
               <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-amber-50 text-amber-800 border border-amber-200/90 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/90 shadow-2xs">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
                 <span>AIR-GAPPED SANDBOX</span>
@@ -584,13 +593,20 @@ export function DashboardPage() {
           </div>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 flex items-center gap-2 flex-wrap">
             <span>
-              {isDashboardAirGap()
+              {isOfflineOrAirGap
                 ? `Isolated air-gapped local IndexedDB sandbox (${displayTotalCases} local records).`
                 : `Real-time operational overview connected to live Supabase PostgreSQL database (${displayTotalCases} active records).`}
             </span>
             {dataUpdatedAt > 0 && (
-              <span className="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-500/20 shadow-2xs">
-                Live Synced: {new Date(dataUpdatedAt).toLocaleTimeString()}
+              <span
+                className={cn(
+                  "text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border shadow-2xs",
+                  isOfflineOrAirGap
+                    ? "text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30"
+                    : "text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/20"
+                )}
+              >
+                {isOfflineOrAirGap ? "Local Snapshot" : "Live Synced"}: {new Date(dataUpdatedAt).toLocaleTimeString()}
               </span>
             )}
           </p>
@@ -602,20 +618,46 @@ export function DashboardPage() {
             variant="outline"
             size="sm"
             onClick={async () => {
+              if (isOfflineOrAirGap) {
+                setSyncNotice({
+                  tone: "warning",
+                  text: "Live Supabase backend sync requires an authenticated session. Exit Air-Gapped Sandbox and sign in with verified station credentials to load live database records.",
+                });
+                refetch();
+                setSyncTick((t) => t + 1);
+                return;
+              }
+              setSyncNotice(null);
               try {
                 await flushSyncQueue();
-                await syncLocalDbWithRemote();
-              } catch {}
-              refetch();
-              setSyncTick((t) => t + 1);
-              if (typeof window !== "undefined") {
-                window.dispatchEvent(new CustomEvent("tg:db_updated"));
-                window.dispatchEvent(new CustomEvent("cases_changed"));
+                const synced = await syncLocalDbWithRemote();
+                await refetch();
+                setSyncTick((t) => t + 1);
+                if (typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent("tg:db_updated"));
+                  window.dispatchEvent(new CustomEvent("cases_changed"));
+                }
+                setSyncNotice({
+                  tone: "success",
+                  text: `Live database synchronized (${synced} local mirror record${synced === 1 ? "" : "s"} updated).`,
+                });
+              } catch (err) {
+                setSyncNotice({
+                  tone: "error",
+                  text:
+                    err instanceof Error
+                      ? `Live sync failed: ${err.message}`
+                      : "Live sync failed. Check your connection and sign-in status.",
+                });
               }
             }}
             disabled={isFetching}
             className="group h-9 px-3.5 border-slate-300 dark:border-slate-700 hover:border-blue-500 text-slate-700 dark:text-slate-200 font-semibold shadow-xs hover:shadow-sm transition-all duration-200"
-            title="Force immediate live database re-sync"
+            title={
+              isOfflineOrAirGap
+                ? "Local sandbox active — sign in to live Supabase to sync backend records"
+                : "Force immediate live database re-sync"
+            }
           >
             <RefreshCw
               className={cn(
@@ -623,7 +665,15 @@ export function DashboardPage() {
                 isFetching ? "animate-spin text-blue-600 dark:text-blue-400" : "group-hover:rotate-180 text-slate-500 group-hover:text-blue-600 dark:group-hover:text-blue-400"
               )}
             />
-            <span>{isFetching ? "Syncing Database..." : "Sync Live Data"}</span>
+            <span>
+              {isFetching
+                ? isOfflineOrAirGap
+                  ? "Refreshing Local..."
+                  : "Syncing Database..."
+                : isOfflineOrAirGap
+                ? "Refresh Local DB"
+                : "Sync Live Data"}
+            </span>
           </Button>
 
           <Link to="/reports">
@@ -650,6 +700,45 @@ export function DashboardPage() {
         </div>
       </div>
 
+      {/* ── Sync Feedback Notice ── */}
+      {syncNotice && (
+        <div
+          role="status"
+          className={cn(
+            "px-4 py-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-3",
+            syncNotice.tone === "warning"
+              ? "bg-amber-50 border-amber-300 text-amber-900 dark:bg-amber-500/10 dark:border-amber-500/40 dark:text-amber-200"
+              : syncNotice.tone === "error"
+              ? "bg-rose-50 border-rose-300 text-rose-900 dark:bg-rose-500/10 dark:border-rose-500/40 dark:text-rose-200"
+              : syncNotice.tone === "success"
+              ? "bg-emerald-50 border-emerald-300 text-emerald-900 dark:bg-emerald-500/10 dark:border-emerald-500/40 dark:text-emerald-200"
+              : "bg-sky-50 border-sky-300 text-sky-900 dark:bg-sky-500/10 dark:border-sky-500/40 dark:text-sky-200"
+          )}
+        >
+          <span className="font-medium">{syncNotice.text}</span>
+          <div className="flex items-center gap-2">
+            {isOfflineOrAirGap && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={logout}
+                className="h-7 text-[11px] border-amber-400 text-amber-950 dark:text-amber-200"
+              >
+                Sign In for Live Data
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSyncNotice(null)}
+              className="text-[11px] font-semibold opacity-75 hover:opacity-100 underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── 8 High-Tech Stat Cards Grid ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {statCards.map((card) => (
@@ -666,12 +755,12 @@ export function DashboardPage() {
               Screening & Officer Decision Flow
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Live operational pipeline status across all {data?.totalCases ?? 0} active screening records.
+              Live operational pipeline status across all {displayTotalCases} active screening records.
             </div>
           </div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-            <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${isDashboardAirGap() ? "bg-amber-500" : "bg-signal-blue"}`} />
-            <span>{isDashboardAirGap() ? "AIR-GAPPED LOCAL TELEMETRY" : "REAL-TIME SUPABASE TELEMETRY"}</span>
+            <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${isOfflineOrAirGap ? "bg-amber-500" : "bg-signal-blue"}`} />
+            <span>{isOfflineOrAirGap ? "AIR-GAPPED LOCAL TELEMETRY" : "REAL-TIME SUPABASE TELEMETRY"}</span>
           </div>
         </div>
 
@@ -1262,16 +1351,25 @@ export function DashboardPage() {
               Loading recent cases…
             </div>
           ) : liveRecentCases.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 text-slate-500 gap-3">
+            <div className="flex flex-col items-center justify-center py-16 text-slate-500 gap-3 px-4 text-center">
               <FileText className="h-10 w-10 opacity-30" />
-              <div className="text-sm font-medium">
-                No cases yet. Start a screening to create the first case.
+              <div className="text-sm font-medium max-w-md">
+                {isOfflineOrAirGap
+                  ? "No local sandbox cases yet. Live Supabase backend records require an authenticated sign-in."
+                  : "No cases yet. Start a screening to create the first case."}
               </div>
-              <Link to="/screening">
-                <Button variant="primary" size="sm" className="font-bold">
-                  <ScanSearch className="h-4 w-4 mr-1.5" /> New Screening
-                </Button>
-              </Link>
+              <div className="flex items-center gap-2.5 flex-wrap justify-center">
+                {isOfflineOrAirGap && (
+                  <Button variant="outline" size="sm" onClick={logout} className="font-semibold">
+                    Sign In for Live Data
+                  </Button>
+                )}
+                <Link to="/screening">
+                  <Button variant="primary" size="sm" className="font-bold">
+                    <ScanSearch className="h-4 w-4 mr-1.5" /> New Screening
+                  </Button>
+                </Link>
+              </div>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -1291,7 +1389,7 @@ export function DashboardPage() {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                   {liveRecentCases.map((c: CaseRow) => {
                     const rc = c.risk_level ? riskColor(c.risk_level) : null;
-                    const photoUrl = isDashboardAirGap()
+                    const photoUrl = isOfflineOrAirGap
                       ? resolveSpecimenUrl(
                           c.storage_url || c.image_url,
                           c.case_code,
