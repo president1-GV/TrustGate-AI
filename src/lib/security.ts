@@ -34,16 +34,28 @@ export const MIN_IMAGE_DIMENSION = 10;
 export const MAX_IMAGE_DIMENSION = 20_000;
 
 /** Magic byte signatures for allowed formats */
-const MAGIC_SIGNATURES: Array<{ mime: string; bytes: number[]; offset?: number }> = [
+const MAGIC_SIGNATURES: Array<{ mime: string; bytes: number[]; offset?: number; extraCheck?: (header: Uint8Array) => boolean }> = [
   // JPEG: starts with FF D8 FF
   { mime: "image/jpeg", bytes: [0xff, 0xd8, 0xff] },
   // PNG: starts with 89 50 4E 47 0D 0A 1A 0A
   { mime: "image/png", bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
   // WebP: RIFF....WEBP (bytes 0–3 = RIFF, bytes 8–11 = WEBP)
-  { mime: "image/webp", bytes: [0x52, 0x49, 0x46, 0x46] },
+  {
+    mime: "image/webp",
+    bytes: [0x52, 0x49, 0x46, 0x46],
+    extraCheck: (h) => h.length >= 12 && h[8] === 0x57 && h[9] === 0x45 && h[10] === 0x42 && h[11] === 0x50,
+  },
   // PDF: starts with %PDF- (25 50 44 46 2D)
   { mime: "application/pdf", bytes: [0x25, 0x50, 0x44, 0x46, 0x2d] },
 ];
+
+function matchesMagicSignature(
+  header: Uint8Array,
+  sig: { bytes: number[]; extraCheck?: (header: Uint8Array) => boolean }
+): boolean {
+  if (!sig.bytes.every((b, i) => header[i] === b)) return false;
+  return sig.extraCheck ? sig.extraCheck(header) : true;
+}
 
 export interface FileValidationResult {
   valid: boolean;
@@ -140,10 +152,10 @@ export async function validateUploadedFile(
     const header = await readFileHeader(file, 12);
     const sig = MAGIC_SIGNATURES.find((s) => s.mime === declaredMime);
     if (sig) {
-      const matches = sig.bytes.every((b, i) => header[i] === b);
+      const matches = matchesMagicSignature(header, sig);
       if (!matches) {
         // If magic bytes didn't match declaredMime, check if it matches ANY other valid signature (e.g. png with .jpg extension)
-        const altSig = MAGIC_SIGNATURES.find((s) => s.bytes.every((b, i) => header[i] === b));
+        const altSig = MAGIC_SIGNATURES.find((s) => matchesMagicSignature(header, s));
         if (altSig) {
           return { valid: true, detectedMime: altSig.mime };
         }

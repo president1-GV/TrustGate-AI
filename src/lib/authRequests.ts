@@ -226,7 +226,14 @@ export async function checkRequestStatus(processId: string): Promise<MemberAcces
     }
   } catch {}
 
-  // Fallback to local cache if offline
+  const isOfflineOrSandbox =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+  if (!isOfflineOrSandbox) {
+    return null;
+  }
+
+  // Fallback to local cache only in explicit offline/air-gap mode
   try {
     const local = localStorage.getItem(`tg_access_req_${cleanId}`);
     if (local) {

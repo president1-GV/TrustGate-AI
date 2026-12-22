@@ -78,7 +78,7 @@ export function LoginPage() {
     setInfoMsg(null);
     clearLocalSandbox();
     try {
-      await login(values.email, values.password);
+      await login(values.email, values.password, Boolean(values.rememberMe));
       const currentUser = useAuthStore.getState().user;
       if (currentUser?.role !== "admin" && (currentUser?.status === "pending" || currentUser?.status === "rejected")) {
         const pid = currentUser.processId || localStorage.getItem("tg_last_process_id");

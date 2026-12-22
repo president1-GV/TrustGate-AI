@@ -76,6 +76,36 @@ export function AuthorizationGatePage() {
   React.useEffect(() => {
     let isMounted = true;
 
+    async function confirmApprovedAndRedirect(approvedProcessId: string) {
+      const offlineOrSandbox =
+        (typeof navigator !== "undefined" && !navigator.onLine) ||
+        (typeof window !== "undefined" && localStorage.getItem("tg_simulate_airgap") === "true");
+
+      let verifiedApproved = offlineOrSandbox;
+      if (!offlineOrSandbox && user?.id) {
+        const { data: prof } = await supabase
+          .from("profiles")
+          .select("status")
+          .eq("id", user.id)
+          .maybeSingle();
+        verifiedApproved = prof?.status === "approved";
+      }
+
+      if (!verifiedApproved || !isMounted) return;
+      if (user) {
+        setSession({
+          ...user,
+          status: "approved",
+          processId: approvedProcessId,
+        });
+      }
+      setTimeout(() => {
+        if (isMounted) {
+          navigate("/dashboard", { replace: true });
+        }
+      }, 1200);
+    }
+
     async function poll() {
       if (!processId) return;
       try {
@@ -86,20 +116,9 @@ export function AuthorizationGatePage() {
           setRequestData(req);
           setStatus(req.status);
 
-          // If approved, update user session and redirect
+          // If approved, verify authoritative PostgreSQL profile status when online before redirecting
           if (req.status === "approved") {
-            if (user) {
-              setSession({
-                ...user,
-                status: "approved",
-                processId: req.process_id,
-              });
-            }
-            setTimeout(() => {
-              if (isMounted) {
-                navigate("/dashboard", { replace: true });
-              }
-            }, 1200);
+            await confirmApprovedAndRedirect(req.process_id);
           }
         }
       } catch (err) {
@@ -125,18 +144,7 @@ export function AuthorizationGatePage() {
         setRequestData(updatedReq);
         setStatus(updatedReq.status);
         if (updatedReq.status === "approved") {
-          if (user) {
-            setSession({
-              ...user,
-              status: "approved",
-              processId: updatedReq.process_id,
-            });
-          }
-          setTimeout(() => {
-            if (isMounted) {
-              navigate("/dashboard", { replace: true });
-            }
-          }, 1000);
+          void confirmApprovedAndRedirect(updatedReq.process_id);
         }
       }
     });

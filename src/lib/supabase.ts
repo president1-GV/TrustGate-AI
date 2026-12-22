@@ -51,6 +51,74 @@ export const SUPABASE_URL = config.url;
 export const SUPABASE_ANON_KEY = config.anonKey;
 export const isSupabaseConfigured = config.configured;
 
+const EPHEMERAL_SESSION_FLAG = "tg_ephemeral_session";
+
+function createAdaptiveAuthStorage(): Storage | undefined {
+  if (typeof window === "undefined") return undefined;
+  return {
+    get length() {
+      return window.localStorage.length;
+    },
+    clear() {
+      try {
+        window.sessionStorage.removeItem(EPHEMERAL_SESSION_FLAG);
+        window.localStorage.clear();
+      } catch {}
+    },
+    key(index: number) {
+      return window.localStorage.key(index);
+    },
+    getItem(key: string) {
+      try {
+        if (window.sessionStorage.getItem(EPHEMERAL_SESSION_FLAG) === "1") {
+          return window.sessionStorage.getItem(key);
+        }
+        return window.sessionStorage.getItem(key) ?? window.localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    },
+    setItem(key: string, value: string) {
+      try {
+        if (window.sessionStorage.getItem(EPHEMERAL_SESSION_FLAG) === "1") {
+          window.sessionStorage.setItem(key, value);
+          window.localStorage.removeItem(key);
+        } else {
+          window.localStorage.setItem(key, value);
+          window.sessionStorage.removeItem(key);
+        }
+      } catch {}
+    },
+    removeItem(key: string) {
+      try {
+        window.sessionStorage.removeItem(key);
+        window.localStorage.removeItem(key);
+      } catch {}
+    },
+  };
+}
+
+export function setAuthPersistencePreference(rememberMe: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (rememberMe) {
+      window.sessionStorage.removeItem(EPHEMERAL_SESSION_FLAG);
+    } else {
+      window.sessionStorage.setItem(EPHEMERAL_SESSION_FLAG, "1");
+      window.localStorage.removeItem("trustgate-sb-auth");
+    }
+  } catch {}
+}
+
+export function clearAdaptiveAuthStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(EPHEMERAL_SESSION_FLAG);
+    window.sessionStorage.removeItem("trustgate-sb-auth");
+    window.localStorage.removeItem("trustgate-sb-auth");
+  } catch {}
+}
+
 export const supabase: SupabaseClient<Database> = createClient<Database>(
   config.url,
   config.anonKey,
@@ -60,6 +128,7 @@ export const supabase: SupabaseClient<Database> = createClient<Database>(
       autoRefreshToken: true,
       detectSessionInUrl: true,
       storageKey: "trustgate-sb-auth",
+      storage: createAdaptiveAuthStorage(),
     },
   }
 );

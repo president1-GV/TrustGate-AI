@@ -491,4 +491,26 @@ describe("TRUSTGATE AI SECURITY TEST SUITE (AUTH-001 – AUTH-030)", () => {
     ];
     expect(cspDirectives.some((d) => d.includes("frame-ancestors 'none'"))).toBe(true);
   });
+
+  // ── AUTH-034: WebP RIFF Sub-Header Validation Against Spoofed Containers ───────
+  it("AUTH-034: [PASS] Rejects non-WebP RIFF containers while accepting genuine RIFF....WEBP", async () => {
+    // RIFF....WAVE spoofed with .webp extension
+    const fakeWavAsWebp = new File(
+      [new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45])],
+      "spoof.webp",
+      { type: "image/webp" }
+    );
+    const badRes = await validateUploadedFile(fakeWavAsWebp);
+    expect(badRes.valid).toBe(false);
+
+    // Genuine RIFF....WEBP
+    const validWebp = new File(
+      [new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])],
+      "valid.webp",
+      { type: "image/webp" }
+    );
+    const goodRes = await validateUploadedFile(validWebp);
+    expect(goodRes.valid).toBe(true);
+    expect(goodRes.detectedMime).toBe("image/webp");
+  });
 });

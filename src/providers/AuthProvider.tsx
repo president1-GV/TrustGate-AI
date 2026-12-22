@@ -3,6 +3,8 @@ import {
   supabase,
   getCurrentAppRole,
   ensureAuthenticatedClient,
+  setAuthPersistencePreference,
+  clearAdaptiveAuthStorage,
   type AppRole,
 } from "@/lib/supabase";
 import { useAuthStore } from "@/store/auth";
@@ -12,7 +14,7 @@ import { syncStationLoginToDb } from "@/lib/authSecurityDb";
 import { resolveUserBatchId, DEMO_BATCH_IDS } from "@/lib/personaBadges";
 
 interface AuthContextValue {
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   loginOffline: (role?: AppRole, email?: string) => void;
   register: (email: string, password: string, name: string, badgeId?: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -227,10 +229,11 @@ async function hydrate(
     };
 
     try {
-      localStorage.setItem("tg_authenticated_session", JSON.stringify(sessionObj));
       if (processId) {
         localStorage.setItem("tg_last_process_id", processId);
       }
+      // Never retain legacy offline session cache when operating online
+      localStorage.removeItem("tg_authenticated_session");
     } catch {}
     setSession(sessionObj);
   } catch {
@@ -297,11 +300,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Sign in via Supabase Auth email + password. */
-  async function login(email: string, password: string): Promise<void> {
+  /** Sign in via Supabase Auth email + password. Never bypasses credentials when offline. */
+  async function login(email: string, password: string, rememberMe = true): Promise<void> {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      loginOffline("officer", email);
-      return;
+      throw new Error(
+        "Network unavailable for live Supabase sign-in. Restore connectivity or explicitly choose Air-Gapped Standalone Mode."
+      );
     }
 
     // Ensure explicit manual credential login uses live Supabase Auth rather than any prior demo/air-gap flag
@@ -311,6 +315,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         window.dispatchEvent(new Event("tg:airgap_changed"));
       }
     } catch {}
+
+    setAuthPersistencePreference(rememberMe);
 
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
@@ -465,6 +471,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearSession();
     try {
       clearLegacyTokenStorage();
+      clearAdaptiveAuthStorage();
       localStorage.removeItem("tg_simulate_airgap");
       window.dispatchEvent(new Event("tg:airgap_changed"));
       await supabase.auth.signOut();

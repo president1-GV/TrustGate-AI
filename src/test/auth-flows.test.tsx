@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { supabase } from "@/lib/supabase";
+import {
+  supabase,
+  setAuthPersistencePreference,
+  clearAdaptiveAuthStorage,
+} from "@/lib/supabase";
 import { AuthProvider, useAuth, useAuthStore } from "@/providers/AuthProvider";
 import { ThemeProvider } from "@/providers/ThemeProvider";
 import { LoginPage } from "@/pages/auth/LoginPage";
@@ -9,7 +13,7 @@ import { RegisterPage } from "@/pages/auth/RegisterPage";
 import { ResetPasswordPage } from "@/pages/auth/ResetPasswordPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { SystemConnectivityBar } from "@/components/layout/SystemConnectivityBar";
-import { subscribeToAccessRequests } from "@/lib/authRequests";
+import { subscribeToAccessRequests, checkRequestStatus } from "@/lib/authRequests";
 
 function makeSyntheticJwt(payload: Record<string, unknown>): string {
   const encode = (obj: Record<string, unknown>) =>
@@ -641,6 +645,56 @@ describe("Supabase Auth Flows & Realtime Subscription", () => {
       expect(channelSpy).toHaveBeenCalled();
       cleanup();
       expect(removeSpy).toHaveBeenCalled();
+    });
+
+    it("rejects offline credential bypass in AuthProvider.login() and honors rememberMe ephemeral storage", async () => {
+      let capturedAuth: ReturnType<typeof useAuth> | null = null;
+      function Harness() {
+        capturedAuth = useAuth();
+        return null;
+      }
+
+      render(
+        <ThemeProvider>
+          <AuthProvider>
+            <Harness />
+          </AuthProvider>
+        </ThemeProvider>
+      );
+
+      await waitFor(() => {
+        expect(useAuthStore.getState().loading).toBe(false);
+      });
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+
+      Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+
+      await expect(
+        capturedAuth!.login("live.officer@trustgate.internal", "any-wrong-pass", false)
+      ).rejects.toThrow(/Network unavailable for live Supabase sign-in/i);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+
+      localStorage.setItem("trustgate-sb-auth", "stale-token");
+      setAuthPersistencePreference(false);
+      expect(sessionStorage.getItem("tg_ephemeral_session")).toBe("1");
+      expect(localStorage.getItem("trustgate-sb-auth")).toBeNull();
+      clearAdaptiveAuthStorage();
+      expect(sessionStorage.getItem("tg_ephemeral_session")).toBeNull();
+    });
+
+    it("checkRequestStatus refuses localStorage approval fallback during online sessions", async () => {
+      localStorage.setItem(
+        "tg_access_req_AUTH-SPOOF-9999",
+        JSON.stringify({
+          id: "spoof-1",
+          process_id: "AUTH-SPOOF-9999",
+          status: "approved",
+          email: "pending@trustgate.ai",
+        })
+      );
+
+      const res = await checkRequestStatus("AUTH-SPOOF-9999");
+      expect(res).toBeNull();
     });
   });
 });
