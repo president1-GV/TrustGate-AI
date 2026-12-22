@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { subscribeToRealtimeTable } from "@/lib/supabase";
+import { hasPermission, subscribeToRealtimeTable } from "@/lib/supabase";
 import {
   AreaChart,
   Area,
@@ -282,6 +282,8 @@ export function DashboardPage() {
 
     window.addEventListener("trustgate:case_saved", onUpdate);
     window.addEventListener("cases_changed", onUpdate);
+    window.addEventListener("trustgate:report_saved", onUpdate);
+    window.addEventListener("reports_changed", onUpdate);
     window.addEventListener("tg:new_alert", onUpdate);
     window.addEventListener("tg:db_updated", onUpdate);
 
@@ -305,6 +307,11 @@ export function DashboardPage() {
       "cases",
       () => onUpdate()
     );
+    const unsubscribeRealtimeReports = subscribeToRealtimeTable(
+      "dashboard-reports-sync",
+      "reports",
+      () => onUpdate()
+    );
     const unsubscribeRealtimeDocs = subscribeToRealtimeTable(
       "dashboard-documents-sync",
       "documents",
@@ -323,6 +330,8 @@ export function DashboardPage() {
       active = false;
       window.removeEventListener("trustgate:case_saved", onUpdate);
       window.removeEventListener("cases_changed", onUpdate);
+      window.removeEventListener("trustgate:report_saved", onUpdate);
+      window.removeEventListener("reports_changed", onUpdate);
       window.removeEventListener("tg:new_alert", onUpdate);
       window.removeEventListener("tg:db_updated", onUpdate);
       window.removeEventListener("storage", onStorage);
@@ -330,6 +339,7 @@ export function DashboardPage() {
       window.removeEventListener("online", onNetworkOrAirGapChange);
       window.removeEventListener("offline", onNetworkOrAirGapChange);
       unsubscribeRealtimeCases();
+      unsubscribeRealtimeReports();
       unsubscribeRealtimeDocs();
       unsubscribeRealtimeDocImages();
       if (bc) bc.close();
@@ -680,27 +690,31 @@ export function DashboardPage() {
             </span>
           </Button>
 
-          <Link to="/reports">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 px-3.5 border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600 text-slate-700 dark:text-slate-200 font-semibold shadow-xs hover:shadow-sm"
-            >
-              <FileText className="h-3.5 w-3.5 mr-2 text-slate-500" />
-              Reports Registry
-            </Button>
-          </Link>
+          {user && hasPermission(user.role, "reports:access") && (
+            <Link to="/reports">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 px-3.5 border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600 text-slate-700 dark:text-slate-200 font-semibold shadow-xs hover:shadow-sm"
+              >
+                <FileText className="h-3.5 w-3.5 mr-2 text-slate-500" />
+                Reports Registry
+              </Button>
+            </Link>
+          )}
 
-          <Link to="/screening">
-            <Button
-              variant="primary"
-              size="sm"
-              className="h-9 px-4 font-bold shadow-md shadow-signal-blue/20 group"
-            >
-              Start Screening
-              <ArrowRight className="h-4 w-4 ml-1.5 transition-transform group-hover:translate-x-1" />
-            </Button>
-          </Link>
+          {user && hasPermission(user.role, "cases:create") && (
+            <Link to="/screening">
+              <Button
+                variant="primary"
+                size="sm"
+                className="h-9 px-4 font-bold shadow-md shadow-signal-blue/20 group"
+              >
+                Start Screening
+                <ArrowRight className="h-4 w-4 ml-1.5 transition-transform group-hover:translate-x-1" />
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -1368,11 +1382,13 @@ export function DashboardPage() {
                     Sign In for Live Data
                   </Button>
                 )}
-                <Link to="/screening">
-                  <Button variant="primary" size="sm" className="font-bold">
-                    <ScanSearch className="h-4 w-4 mr-1.5" /> New Screening
-                  </Button>
-                </Link>
+                {user && hasPermission(user.role, "cases:create") && (
+                  <Link to="/screening">
+                    <Button variant="primary" size="sm" className="font-bold">
+                      <ScanSearch className="h-4 w-4 mr-1.5" /> New Screening
+                    </Button>
+                  </Link>
+                )}
               </div>
             </div>
           ) : (

@@ -352,6 +352,11 @@ export function ReportsPage() {
       {selectedReport && (() => {
         const repSections = selectedReport.payload?.sections;
         const repDoc = repSections?.documents?.[0] || selectedReport.payload?.document;
+        const repFindings = Array.isArray(repSections?.findings)
+          ? repSections.findings
+          : Array.isArray(selectedReport.payload?.findings)
+          ? selectedReport.payload.findings
+          : [];
         const repOcr = repDoc?.ocr?.fields || [];
         const mrzRaw = repDoc?.mrz?.raw_lines || repDoc?.mrz?.rawLines;
         let mrzNameCandidate: string | null = null;
@@ -595,9 +600,9 @@ export function ReportsPage() {
                         Forensic Pipeline Findings &amp; Evidence
                       </h3>
                       <div className="p-4 rounded-lg bg-ink-raised/30 border border-slate-200 dark:border-slate-800 print:border-slate-300 print:bg-slate-50 text-xs space-y-3">
-                        {selectedReport.payload?.findings && Array.isArray(selectedReport.payload.findings) ? (
+                        {repFindings.length > 0 ? (
                           <div className="space-y-2">
-                            {selectedReport.payload.findings.map((f: any, idx: number) => (
+                            {repFindings.map((f: any, idx: number) => (
                               <div key={idx} className="flex items-start gap-2 pb-2 border-b border-slate-200 dark:border-slate-800/50 print:border-slate-200">
                                 <span className="font-mono text-signal-blue print:text-sky-800 font-bold">[{f.severity ?? "INFO"}]</span>
                                 <span className="font-medium text-slate-200 print:text-slate-900">{f.title ?? f.message}</span>

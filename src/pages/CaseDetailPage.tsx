@@ -60,7 +60,7 @@ import { Alert, AlertTitle, AlertDescription } from "@/components/ui/Alert";
 import { DocumentViewer } from "@/components/screening/DocumentViewer";
 import { createDocumentProvenance } from "@/lib/provenance";
 import { maskIdentifier } from "@/ai/profiles/documentProfiles";
-import { fetchSecureBlobUrl, subscribeToRealtimeTable } from "@/lib/supabase";
+import { fetchSecureBlobUrl, hasPermission, subscribeToRealtimeTable } from "@/lib/supabase";
 import { subscribeToLiveSyncEvents } from "@/lib/liveSyncEvents";
 import { resolveSpecimenUrl } from "@/lib/specimenResolver";
 import { validateRiskOverrideRequest } from "@/lib/security";
@@ -783,11 +783,13 @@ export function CaseDetailPage() {
           )}
           Generate Report
         </Button>
-        <Link to="/reports">
-          <Button variant="ghost" size="sm">
-            <FileText className="h-4 w-4" /> Reports
-          </Button>
-        </Link>
+        {user && hasPermission(user.role, "reports:access") && (
+          <Link to="/reports">
+            <Button variant="ghost" size="sm">
+              <FileText className="h-4 w-4" /> Reports
+            </Button>
+          </Link>
+        )}
       </div>
 
       {toast && (
@@ -2291,9 +2293,26 @@ export function CaseDetailPage() {
                     {/* MRZ */}
                     <div className="p-3 rounded-lg border border-ink-border bg-ink-card/60 print:bg-slate-50 print:border-slate-300 space-y-1">
                       <div className="font-bold text-slate-200 print:text-slate-900">ICAO MRZ Checksum</div>
-                      <div className="text-[11px] text-slate-400 print:text-slate-600">{doc?.mrz?.format ?? "TD3 (Passport)"}</div>
-                      <div className={cn("text-xs font-semibold", doc?.mrz?.check_digits_valid ? "text-emerald-400 print:text-emerald-700" : "text-rose-400 print:text-rose-700")}>
-                        {doc?.mrz?.check_digits_valid ? "VALID (100% Match)" : doc?.mrz?.present ? "CHECKSUM MISMATCH" : "NO MRZ"}
+                      <div className="text-[11px] text-slate-400 print:text-slate-600">
+                        {doc?.mrz?.format ?? (isPassport ? "TD3 (Passport)" : "Non-MRZ Profile")}
+                      </div>
+                      <div
+                        className={cn(
+                          "text-xs font-semibold",
+                          !isPassport && !doc?.mrz?.present
+                            ? "text-slate-300 print:text-slate-700"
+                            : doc?.mrz?.check_digits_valid
+                            ? "text-emerald-400 print:text-emerald-700"
+                            : "text-rose-400 print:text-rose-700"
+                        )}
+                      >
+                        {!isPassport && !doc?.mrz?.present
+                          ? "NOT APPLICABLE (NON-MRZ)"
+                          : doc?.mrz?.check_digits_valid
+                          ? "VALID (100% Match)"
+                          : doc?.mrz?.present
+                          ? "CHECKSUM MISMATCH"
+                          : "NO MRZ"}
                       </div>
                     </div>
                     {/* Tampering */}
@@ -2381,7 +2400,7 @@ export function CaseDetailPage() {
                   <FileCheck2 className="h-4 w-4" />
                   {reportPreview ? "Regenerate Dossier" : "Generate Dossier"}
                 </Button>
-                {reportPreview && (
+                {reportPreview && user && hasPermission(user.role, "reports:access") && (
                   <Link to="/reports">
                     <Button variant="outline">
                       <ExternalLink className="h-4 w-4" /> View in Reports Registry

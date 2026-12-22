@@ -1685,6 +1685,8 @@ export async function saveReport(params: {
   const reportId = fnRes.reportId;
 
   saveReportOffline({
+    reportId,
+    skipSyncQueue: true,
     caseId: params.caseId,
     generatedBy: params.generatedBy,
     payload: params.payload,
@@ -1692,19 +1694,12 @@ export async function saveReport(params: {
     storageUrl: params.storageUrl,
   }).catch(() => {});
 
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("trustgate:report_saved", { detail: { caseId: params.caseId, reportId } }));
-    window.dispatchEvent(new CustomEvent("reports_changed", { detail: { caseId: params.caseId, reportId } }));
-    window.dispatchEvent(new CustomEvent("tg:db_updated", { detail: { caseId: params.caseId, reportId } }));
-    try {
-      localStorage.setItem("tg:last_db_change", String(Date.now()));
-      if (typeof BroadcastChannel !== "undefined") {
-        const bc = new BroadcastChannel("trustgate_live_events");
-        bc.postMessage({ type: "report_saved", caseId: params.caseId, reportId, timestamp: Date.now() });
-        bc.close();
-      }
-    } catch {}
-  }
+  emitLiveSyncEvents({
+    includeReportEvents: true,
+    includeAuditEvents: true,
+    detail: { caseId: params.caseId, reportId },
+    broadcastType: "REPORT_SAVED",
+  });
 
   return reportId;
 }

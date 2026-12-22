@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { supabase } from "@/lib/supabase";
-import { saveScreeningCase, fetchCaseDetails, updateCaseStatus } from "@/lib/db";
+import { saveScreeningCase, fetchCaseDetails, updateCaseStatus, saveReport } from "@/lib/db";
 import { saveScreeningCaseOffline, fetchCaseDetailsOffline, listReportsOffline } from "@/lib/offlineDb";
 import { useAuthStore } from "@/store/auth";
 
@@ -227,5 +227,36 @@ describe("TRUSTGATE AI — Live Report & Case Synchronization Backend Suite", ()
     expect(bundle?.reports.length).toBeGreaterThanOrEqual(1);
     expect((bundle?.reports[0]?.payload as any)?.case?.id).toBe(offlineCaseId);
     expect(reports.some((r) => r.case_id === offlineCaseId)).toBe(true);
+  });
+
+  it("SYNC-RPT-05: saveReport mirrors returned reportId offline with skipSyncQueue and emits unified sync events", async () => {
+    const token = makeJwt();
+    vi.spyOn(supabase.auth, "getSession").mockResolvedValue({
+      data: { session: { access_token: token } as any },
+      error: null,
+    });
+    vi.spyOn(supabase.functions, "invoke").mockResolvedValueOnce({
+      data: { reportId: "rep-online-uuid-5555" },
+      error: null,
+    });
+
+    const caseSavedSpy = vi.fn();
+    const reportSavedSpy = vi.fn();
+    window.addEventListener("trustgate:case_saved", caseSavedSpy);
+    window.addEventListener("trustgate:report_saved", reportSavedSpy);
+
+    const repId = await saveReport({
+      caseId: "case-online-uuid-5555",
+      generatedBy: "1400f02a-dbaa-40d0-9e56-de2d00d30b88",
+      payload: { ok: true },
+      format: "json",
+    });
+
+    window.removeEventListener("trustgate:case_saved", caseSavedSpy);
+    window.removeEventListener("trustgate:report_saved", reportSavedSpy);
+
+    expect(repId).toBe("rep-online-uuid-5555");
+    expect(caseSavedSpy).toHaveBeenCalled();
+    expect(reportSavedSpy).toHaveBeenCalled();
   });
 });

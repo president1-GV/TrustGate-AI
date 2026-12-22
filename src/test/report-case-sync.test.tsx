@@ -223,7 +223,18 @@ describe("TRUSTGATE AI — Case Study & Reports Frontend Live Sync Suite", () =>
           case_id: AUTHORITATIVE_CASE_UUID,
           generated_by: "1400f02a-dbaa-40d0-9e56-de2d00d30b88",
           format: "json",
-          payload: { executive_summary: "Supervisor cleared after dossier regeneration" },
+          payload: {
+            executive_summary: "Supervisor cleared after dossier regeneration",
+            sections: {
+              findings: [
+                {
+                  severity: "PASS",
+                  title: "Document profile verified against Aadhaar schema",
+                  location: "PROFILE_VALIDATION",
+                },
+              ],
+            },
+          },
           created_at: "2026-12-22T10:06:00Z",
           cases: {
             case_code: "TG-LIVE-SYNC-999",
@@ -259,6 +270,7 @@ describe("TRUSTGATE AI — Case Study & Reports Frontend Live Sync Suite", () =>
     await waitFor(() => {
       expect(screen.getAllByText(/LOW \(12\)/i).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/CLEARED/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/Document profile verified against Aadhaar schema/i)).toBeInTheDocument();
     });
   });
 });

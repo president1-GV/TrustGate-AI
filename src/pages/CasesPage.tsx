@@ -84,6 +84,8 @@ export function CasesPage() {
 
     window.addEventListener("trustgate:case_saved", onUpdate);
     window.addEventListener("cases_changed", onUpdate);
+    window.addEventListener("trustgate:report_saved", onUpdate);
+    window.addEventListener("reports_changed", onUpdate);
     window.addEventListener("tg:db_updated", onUpdate);
     window.addEventListener("tg:new_alert", onUpdate);
 
@@ -105,6 +107,11 @@ export function CasesPage() {
       "cases",
       () => onUpdate()
     );
+    const unsubscribeRealtimeReports = subscribeToRealtimeTable(
+      "cases-page-reports-sync",
+      "reports",
+      () => onUpdate()
+    );
     const unsubscribeRealtimeDocs = subscribeToRealtimeTable(
       "cases-page-documents-sync",
       "documents",
@@ -124,6 +131,8 @@ export function CasesPage() {
       active = false;
       window.removeEventListener("trustgate:case_saved", onUpdate);
       window.removeEventListener("cases_changed", onUpdate);
+      window.removeEventListener("trustgate:report_saved", onUpdate);
+      window.removeEventListener("reports_changed", onUpdate);
       window.removeEventListener("tg:db_updated", onUpdate);
       window.removeEventListener("tg:new_alert", onUpdate);
       window.removeEventListener("storage", onStorage);
@@ -131,6 +140,7 @@ export function CasesPage() {
       window.removeEventListener("online", onNetworkOrAirGapChange);
       window.removeEventListener("offline", onNetworkOrAirGapChange);
       unsubscribeRealtimeCases();
+      unsubscribeRealtimeReports();
       unsubscribeRealtimeDocs();
       unsubscribeRealtimeDocImages();
       if (bc) bc.close();
