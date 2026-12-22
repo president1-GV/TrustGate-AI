@@ -3,6 +3,10 @@
 > **See Beyond the Document.**  
 > AI-assisted identity and document security screening for border operations and mission-critical verification.
 
+> **Live Production Website (Currently Working Link):** https://trustgate-ai-ten.vercel.app/
+>
+> **Note:** `https://trustgate-ai-ten.vercel.app/` is the active, currently working production deployment of **TRUSTGATE AI** (`TrustGate-AI`), hosted on Vercel with a live Supabase backend.
+
 ---
 
 ## Overview
@@ -20,7 +24,7 @@ TRUSTGATE AI is architected with clear physical and logical separation across pr
 ```text
 Operator Client (React / TypeScript / Vite)
         │
-        ├── Authentication & Authorization (InsForge Auth / JWT / RBAC)
+        ├── Authentication & Authorization (Supabase Auth / JWT / RBAC)
         ├── Persistence Tier (PostgreSQL / Row-Level Security / 25 Tables)
         ├── Storage Tier (Private Buckets / Document Vault)
         │
