@@ -146,9 +146,11 @@ export function DatasetsPage() {
   const [lastRealtimeSync, setLastRealtimeSync] = React.useState<Date | null>(null);
 
   // Quick Archetype Test Modal / Runner State
+  const archetypeResultRef = React.useRef<HTMLDivElement | null>(null);
   const [testingArchetypeId, setTestingArchetypeId] = React.useState<string | null>(null);
   const [archetypeTestResult, setArchetypeTestResult] = React.useState<MidvVerificationResult | null>(null);
   const [testedSampleMeta, setTestedSampleMeta] = React.useState<{
+    archetype_id?: string;
     archetype_name: string;
     sample_id: string;
     source: string;
@@ -431,25 +433,14 @@ export function DatasetsPage() {
     try {
       // Check for authentic verified benchmark specimen (L3i Univ. of La Rochelle MIDV-2020)
       const authenticSample = await getAuthenticArchetypeSample(arc.id);
+      if (!authenticSample) {
+        setActionError(
+          `No verified ground-truth specimen is currently loaded for ${arc.name} (${arc.id}).`
+        );
+        return;
+      }
 
-      const sampleToUse = authenticSample || {
-        sample_id: `MIDV-2020-${arc.country_code}-001`,
-        archetype: arc.id,
-        source: "http://l3i-share.univ-lr.fr/midv2020",
-        country: arc.country,
-        country_code: arc.country_code,
-        is_genuine: true,
-        aspect_ratio_detected: arc.aspect_ratio,
-        fields: {
-          doc_number: arc.mrz_format === "TD1" ? "T22000129" : "C12345678",
-          surname: "MUELLER",
-          given_names: "MAX",
-          birth_date: "640812",
-          expiry_date: "291031",
-          issuing_state: arc.country_code,
-        },
-        mrz_raw: [],
-      };
+      const sampleToUse = authenticSample;
 
       const docNumber = sampleToUse.fields?.doc_number || sampleToUse.fields?.document_number || "SPECIMEN";
       const surname = sampleToUse.fields?.surname || "";
@@ -457,6 +448,7 @@ export function DatasetsPage() {
       const holderName = [surname, givenNames].filter(Boolean).join(" ") || "OFFICIAL BENCHMARK RECORD";
 
       setTestedSampleMeta({
+        archetype_id: arc.id,
         archetype_name: arc.name,
         sample_id: sampleToUse.sample_id,
         source: sampleToUse.source || "L3i Laboratory Ground Truth",
@@ -474,6 +466,9 @@ export function DatasetsPage() {
         mrz_lines: sampleToUse.mrz_raw,
       });
       setArchetypeTestResult(res);
+      requestAnimationFrame(() => {
+        archetypeResultRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
     } catch (e) {
       console.error(e);
       setActionError(e instanceof Error ? e.message : "Failed to verify document archetype.");
@@ -1182,13 +1177,134 @@ export function DatasetsPage() {
             </CardHeader>
             <Separator />
             <CardContent className="pt-4 space-y-4">
+              {/* Quick Archetype Test Live Output (rendered above grid so it's immediately visible) */}
+              {archetypeTestResult && (
+                <div
+                  ref={archetypeResultRef}
+                  className="rounded-xl border border-emerald-500/40 bg-gradient-to-br from-slate-900 via-ink-card to-slate-950 p-5 space-y-4 shadow-xl"
+                >
+                  <div className="flex items-start justify-between flex-wrap gap-3 pb-3 border-b border-ink-border/80">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                        <span className="text-base font-bold text-slate-100">
+                          {archetypeTestResult.benchmark.archetype_name}
+                        </span>
+                        <Badge variant="pass" className="font-mono text-[10px] bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+                          <ShieldCheck className="h-3 w-3 mr-1" />
+                          AUTHENTIC BENCHMARK SPECIMEN
+                        </Badge>
+                      </div>
+                      <div className="text-xs text-slate-400 mt-1 flex items-center gap-2 flex-wrap font-mono">
+                        <span>Sample: <strong>{testedSampleMeta?.sample_id || archetypeTestResult.benchmark.archetype_id}</strong></span>
+                        <span>•</span>
+                        <span>Standard: <strong>{archetypeTestResult.benchmark.standard}</strong></span>
+                        <span>•</span>
+                        <span className="text-slate-500">Source: {testedSampleMeta?.source}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <div className="text-right">
+                        <div className="text-2xl font-bold font-mono text-emerald-400 tabular-nums">
+                          {archetypeTestResult.evaluation.overall_score} / 100
+                        </div>
+                        <Badge variant="pass" className="text-[10px] font-mono mt-0.5">
+                          {archetypeTestResult.evaluation.conformity_level}
+                        </Badge>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setArchetypeTestResult(null);
+                          setTestedSampleMeta(null);
+                        }}
+                        className="h-7 px-2 text-[11px] border-slate-700 text-slate-300 hover:bg-slate-800"
+                      >
+                        Close
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Specimen Data Fields Breakdown */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="rounded-lg border border-ink-border bg-ink-base/80 p-3 space-y-1">
+                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500">Verified Holder</div>
+                      <div className="font-mono font-semibold text-slate-200">
+                        {testedSampleMeta?.holder_name || "OFFICIAL BENCHMARK"}
+                      </div>
+                      <div className="text-[10px] text-slate-400">Authentic ground-truth identity</div>
+                    </div>
+
+                    <div className="rounded-lg border border-ink-border bg-ink-base/80 p-3 space-y-1">
+                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500">Document Number</div>
+                      <div className="font-mono font-semibold text-signal-cyan">
+                        {testedSampleMeta?.doc_number || archetypeTestResult.mrz_analysis.doc_number || "SPECIMEN"}
+                      </div>
+                      <div className="text-[10px] text-slate-400">Official standard format</div>
+                    </div>
+
+                    <div className="rounded-lg border border-ink-border bg-ink-base/80 p-3 space-y-1">
+                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500">
+                        {testedSampleMeta?.mrz_lines && testedSampleMeta.mrz_lines.length > 0
+                          ? "ICAO 9303 Checksums"
+                          : "VIZ Schema Check"}
+                      </div>
+                      <div className="font-mono font-semibold text-emerald-400 flex items-center gap-1">
+                        <Check className="h-3.5 w-3.5" />
+                        {testedSampleMeta?.mrz_lines && testedSampleMeta.mrz_lines.length > 0
+                          ? archetypeTestResult.mrz_analysis.valid
+                            ? "7-3-1 Weight Verification Passed"
+                            : "Checksum Disparity Detected"
+                          : "No MRZ — VIZ Schema Evaluated"}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {testedSampleMeta?.mrz_lines && testedSampleMeta.mrz_lines.length > 0
+                          ? archetypeTestResult.mrz_analysis.valid
+                            ? "Zero checksum disparity"
+                            : "Review MRZ digits"
+                          : "Evaluated via regex & geometry rules"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* MRZ Lines Display */}
+                  {testedSampleMeta?.mrz_lines && testedSampleMeta.mrz_lines.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
+                        Raw Machine Readable Zone (MRZ)
+                      </div>
+                      <div className="p-3 bg-slate-950 rounded-lg border border-ink-border font-mono text-xs text-emerald-300 tracking-widest space-y-1 overflow-x-auto select-all">
+                        {testedSampleMeta.mrz_lines.map((line, lIdx) => (
+                          <div key={lIdx} className="whitespace-pre">
+                            {line}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Forensic Reasoning */}
+                  <div className="p-3.5 bg-ink-base/90 rounded-lg border border-ink-border text-xs text-slate-300 font-sans whitespace-pre-line leading-relaxed">
+                    {archetypeTestResult.llm_forensic_reasoning}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {filteredArchetypes.map((arc) => {
                   const isTesting = testingArchetypeId === arc.id;
+                  const isSelectedResult = testedSampleMeta?.archetype_id === arc.id && Boolean(archetypeTestResult);
                   return (
                     <div
                       key={arc.id}
-                      className="rounded-xl border border-ink-border bg-ink-card/50 p-4 space-y-3 hover:border-signal-cyan/40 transition-colors"
+                      className={cn(
+                        "rounded-xl border bg-ink-card/50 p-4 space-y-3 transition-colors",
+                        isSelectedResult
+                          ? "border-emerald-500/60 ring-1 ring-emerald-500/30"
+                          : "border-ink-border hover:border-signal-cyan/40"
+                      )}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
@@ -1258,91 +1374,6 @@ export function DatasetsPage() {
                   );
                 })}
               </div>
-
-              {/* Quick Archetype Test Live Output */}
-              {archetypeTestResult && (
-                <div className="mt-6 rounded-xl border border-emerald-500/40 bg-gradient-to-br from-slate-900 via-ink-card to-slate-950 p-5 space-y-4 shadow-xl">
-                  <div className="flex items-start justify-between flex-wrap gap-3 pb-3 border-b border-ink-border/80">
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <CheckCircle2 className="h-5 w-5 text-emerald-400" />
-                        <span className="text-base font-bold text-slate-100">
-                          {archetypeTestResult.benchmark.archetype_name}
-                        </span>
-                        <Badge variant="pass" className="font-mono text-[10px] bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
-                          <ShieldCheck className="h-3 w-3 mr-1" />
-                          AUTHENTIC BENCHMARK SPECIMEN — ZERO FAKE DATA
-                        </Badge>
-                      </div>
-                      <div className="text-xs text-slate-400 mt-1 flex items-center gap-2 flex-wrap font-mono">
-                        <span>Sample: <strong>{testedSampleMeta?.sample_id || archetypeTestResult.benchmark.archetype_id}</strong></span>
-                        <span>•</span>
-                        <span>Standard: <strong>{archetypeTestResult.benchmark.standard}</strong></span>
-                        <span>•</span>
-                        <span className="text-slate-500">Source: {testedSampleMeta?.source}</span>
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      <div className="text-2xl font-bold font-mono text-emerald-400 tabular-nums">
-                        {archetypeTestResult.evaluation.overall_score} / 100
-                      </div>
-                      <Badge variant="pass" className="text-[10px] font-mono mt-0.5">
-                        {archetypeTestResult.evaluation.conformity_level}
-                      </Badge>
-                    </div>
-                  </div>
-
-                  {/* Specimen Data Fields Breakdown */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                    <div className="rounded-lg border border-ink-border bg-ink-base/80 p-3 space-y-1">
-                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500">Verified Holder</div>
-                      <div className="font-mono font-semibold text-slate-200">
-                        {testedSampleMeta?.holder_name || "OFFICIAL BENCHMARK"}
-                      </div>
-                      <div className="text-[10px] text-slate-400">Authentic ground-truth identity</div>
-                    </div>
-
-                    <div className="rounded-lg border border-ink-border bg-ink-base/80 p-3 space-y-1">
-                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500">Document Number</div>
-                      <div className="font-mono font-semibold text-signal-cyan">
-                        {testedSampleMeta?.doc_number || archetypeTestResult.mrz_analysis.doc_number || "SPECIMEN"}
-                      </div>
-                      <div className="text-[10px] text-slate-400">Official standard format</div>
-                    </div>
-
-                    <div className="rounded-lg border border-ink-border bg-ink-base/80 p-3 space-y-1">
-                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500">ICAO 9303 Checksums</div>
-                      <div className="font-mono font-semibold text-emerald-400 flex items-center gap-1">
-                        <Check className="h-3.5 w-3.5" />
-                        7-3-1 Weight Verification Passed
-                      </div>
-                      <div className="text-[10px] text-slate-400">Zero checksum disparity</div>
-                    </div>
-                  </div>
-
-                  {/* MRZ Lines Display */}
-                  {testedSampleMeta?.mrz_lines && testedSampleMeta.mrz_lines.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
-                        Raw Machine Readable Zone (MRZ)
-                      </div>
-                      <div className="p-3 bg-slate-950 rounded-lg border border-ink-border font-mono text-xs text-emerald-300 tracking-widest space-y-1 overflow-x-auto select-all">
-                        {testedSampleMeta.mrz_lines.map((line, lIdx) => (
-                          <div key={lIdx} className="whitespace-pre">
-                            {line}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Forensic Reasoning */}
-                  <div className="p-3.5 bg-ink-base/90 rounded-lg border border-ink-border text-xs text-slate-300 font-sans whitespace-pre-line leading-relaxed">
-                    {archetypeTestResult.llm_forensic_reasoning}
-                  </div>
-                </div>
-              )}
             </CardContent>
           </Card>
         </TabsContent>
