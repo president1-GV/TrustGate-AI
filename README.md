@@ -9,6 +9,16 @@
 
 ---
 
+## Operational Walkthrough Video
+
+The live operational walkthrough video featured on the website (`19.2 MB` MP4) is tracked directly in this repository:
+
+- **GitHub Video File:** [public/videos/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4](https://github.com/president1-GV/TrustGate-AI/blob/main/public/videos/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4)
+- **Direct Raw Video (MP4):** https://raw.githubusercontent.com/president1-GV/TrustGate-AI/main/public/videos/TrustGate-AI-YouTube-Privacy-Redacted-FINAL.mp4
+- **Interactive Player on Live Site:** https://trustgate-ai-ten.vercel.app/#demo-video
+
+---
+
 ## Overview
 
 TRUSTGATE AI is an enterprise-grade document authenticity screening and identity verification platform engineered for authorized security and border-control personnel. It assists screeners in detecting forged, tampered, expired, or fraudulent identity and travel credentials through a multi-stage forensic analysis pipeline combined with explainable risk evaluation and tamper-evident audit logging.
