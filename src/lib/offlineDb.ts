@@ -294,10 +294,23 @@ export async function saveScreeningCaseOffline(params: {
     raw_lines: params.result?.mrz?.rawLines ? JSON.stringify(params.result.mrz.rawLines) : null,
   };
 
+  const normalizePct = (value: unknown, fallback = 0): number => {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    const pct = num > 0 && num < 1 ? num * 100 : num;
+    return Math.max(0, Math.min(100, Math.round(pct)));
+  };
+
+  const clampIntPct = (value: unknown, fallback = 0): number => {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.max(0, Math.min(100, Math.round(num)));
+  };
+
   const tampRow = {
     id: tamperingResultId,
     document_id: documentId,
-    probability: Math.round((params.result?.tampering?.probability ?? 0) * 100),
+    probability: normalizePct(params.result?.tampering?.probability, 0),
     confidence: params.result?.tampering?.confidence ?? 0,
     severity: params.result?.tampering?.severity ?? "NONE",
   };
@@ -309,15 +322,15 @@ export async function saveScreeningCaseOffline(params: {
     region_label: r.regionLabel,
     bounding_box: r.boundingBox ?? null,
     evidence: r.evidence,
-    probability: Math.round((r.probability ?? 0) * 100),
+    probability: normalizePct(r.probability, 0),
   }));
 
   const faceRow = {
     id: genId(),
     document_id: documentId,
     detected: params.result?.face?.detected ?? false,
-    quality: typeof params.result?.face?.quality === "number" ? Math.round(params.result.face.quality * 100) : null,
-    similarity: typeof params.result?.face?.similarity === "number" ? Math.round(params.result.face.similarity * 100) : null,
+    quality: typeof params.result?.face?.quality === "number" ? normalizePct(params.result.face.quality, 0) : null,
+    similarity: typeof params.result?.face?.similarity === "number" ? normalizePct(params.result.face.similarity, 0) : null,
     pose_yaw: params.result?.face?.poseYaw ?? null,
     pose_pitch: params.result?.face?.posePitch ?? null,
     blur_score: params.result?.face?.blurScore ?? null,
@@ -338,8 +351,8 @@ export async function saveScreeningCaseOffline(params: {
     id: genId(),
     risk_score_id: riskId,
     code: f.code,
-    weight: Math.round((f.weight ?? 0) * 100),
-    contribution: Math.round((f.contribution ?? 0) * 100),
+    weight: clampIntPct(f.weight, 0),
+    contribution: clampIntPct(f.contribution, 0),
     explanation: f.explanation,
   }));
 

@@ -394,7 +394,12 @@ export function ReportsPage() {
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto print-keep print-modal-backdrop">
-            <div className="w-full max-w-4xl bg-ink-card border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl p-6 my-8 space-y-6 max-h-[90vh] overflow-y-auto print-keep print-modal-container print-report-container">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Screening Report Dossier"
+              className="w-full max-w-4xl bg-ink-card border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl p-6 my-8 space-y-6 max-h-[90vh] overflow-y-auto print-keep print-modal-container print-report-container"
+            >
               {/* Modal Controls Toolbar */}
               <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4 flex-wrap gap-3 no-print print:hidden">
                 <div className="flex items-center gap-2 flex-wrap">

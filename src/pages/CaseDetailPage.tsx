@@ -386,19 +386,25 @@ export function CaseDetailPage() {
   React.useEffect(() => {
     const latest = data?.reports?.[0];
     if (!latest) {
-      if (reportPreview !== null) {
-        setReportPreview(null);
-      }
+      setReportPreview((prev) => (prev !== null ? null : prev));
       return;
     }
-    if (
-      !reportPreview ||
-      reportPreview.id !== latest.id ||
-      reportPreview.createdAt !== latest.created_at
-    ) {
-      setReportPreview({ id: latest.id, createdAt: latest.created_at });
-    }
-  }, [data?.reports, reportPreview]);
+    setReportPreview((prev) => {
+      if (!prev) {
+        return { id: latest.id, createdAt: latest.created_at };
+      }
+      if (prev.id === latest.id && prev.createdAt === latest.created_at) {
+        return prev;
+      }
+      const prevMs = new Date(prev.createdAt).getTime();
+      const latestMs = new Date(latest.created_at).getTime();
+      // Preserve a newer locally-generated report while the case query refetch is in flight
+      if (Number.isFinite(prevMs) && Number.isFinite(latestMs) && latestMs < prevMs) {
+        return prev;
+      }
+      return { id: latest.id, createdAt: latest.created_at };
+    });
+  }, [data?.reports]);
 
   const statusMut = useMutation({
     mutationFn: async (p: {
@@ -1792,9 +1798,18 @@ export function CaseDetailPage() {
                         <p className="text-xs text-slate-500 italic p-2">No contributing risk factors detected.</p>
                       ) : (
                         (risk.factors ?? []).map((f) => {
-                          const contrib = Number(f.contribution ?? 0);
-                          const weight = Number(f.weight ?? 0);
-                          const norm = Math.max(0, Math.min(100, contrib * 100));
+                          const rawContrib = Number(f.contribution ?? 0);
+                          const rawWeight = Number(f.weight ?? 0);
+                          const displayWeight =
+                            rawWeight > 100
+                              ? Math.round(rawWeight / 100)
+                              : rawWeight > 0 && rawWeight < 1
+                              ? Math.round(rawWeight * 100)
+                              : Math.round(rawWeight);
+                          const norm = Math.max(
+                            0,
+                            Math.min(100, rawContrib > 100 ? rawContrib / 100 : rawContrib)
+                          );
                           return (
                             <div
                               key={f.id}
@@ -1805,7 +1820,7 @@ export function CaseDetailPage() {
                                 {f.code}
                               </div>
                               <div className="text-[11px] tabular-nums text-slate-400">
-                                weight {Math.round(weight * 100)} · +{Math.round(norm)}
+                                weight {displayWeight}% · +{Math.round(norm)}
                               </div>
                             </div>
                             <div className="h-1.5 rounded-full bg-ink-border/60 overflow-hidden mb-2">
@@ -2848,8 +2863,9 @@ function scoreFromRisk(
   if (!data?.risk?.factors || !Array.isArray(data.risk.factors)) return null;
   const f = data.risk.factors.find((x) => x.code === code);
   if (!f) return null;
-  const contribution = Number(f.contribution ?? 0);
-  return Math.max(0, Math.min(100, 100 - contribution * 50));
+  const rawContrib = Number(f.contribution ?? 0);
+  const contribution = rawContrib > 100 ? rawContrib / 100 : rawContrib;
+  return Math.max(0, Math.min(100, 100 - contribution * 5));
 }
 
 function Timeline({

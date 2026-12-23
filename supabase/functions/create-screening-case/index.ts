@@ -55,6 +55,14 @@ function clampScore(value: unknown, fallback = 50): number {
   return Math.max(0, Math.min(100, Math.round(num)));
 }
 
+function normalizePct(value: unknown, fallback = 0): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  // Convert legacy 0..1 fractions without inflating valid integer percentages (e.g. 1 => 1%, not 100%)
+  const pct = num > 0 && num < 1 ? num * 100 : num;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
 Deno.serve(async (req: Request) => {
   const { headers: corsHeaders, originAllowed } = resolveCors(req);
   const respond = (body: unknown, status = 200) => jsonResponse(body, status, corsHeaders);
@@ -443,7 +451,7 @@ Deno.serve(async (req: Request) => {
       .insert([
         {
           document_id: documentId,
-          probability: clampScore(Number(result.tampering?.probability ?? 0) * 100, 0),
+          probability: normalizePct(result.tampering?.probability, 0),
           confidence: Number(result.tampering?.confidence ?? 0),
           severity: result.tampering?.severity ?? null,
         },
@@ -461,7 +469,7 @@ Deno.serve(async (req: Request) => {
           region_label: r.regionLabel ?? null,
           bounding_box: r.boundingBox ?? null,
           evidence: r.evidence ?? null,
-          probability: clampScore(Number(r.probability ?? 0) * 100, 0),
+          probability: normalizePct(r.probability, 0),
         }))
       );
       if (regError) childWarnings.push(`tampering_regions: ${regError.message}`);
@@ -471,9 +479,9 @@ Deno.serve(async (req: Request) => {
       {
         document_id: documentId,
         detected: Boolean(result.face?.detected),
-        quality: typeof result.face?.quality === "number" ? clampScore(result.face.quality * 100, 0) : null,
+        quality: typeof result.face?.quality === "number" ? normalizePct(result.face.quality, 0) : null,
         similarity:
-          typeof result.face?.similarity === "number" ? clampScore(result.face.similarity * 100, 0) : null,
+          typeof result.face?.similarity === "number" ? normalizePct(result.face.similarity, 0) : null,
         pose_yaw: result.face?.poseYaw ?? null,
         pose_pitch: result.face?.posePitch ?? null,
         blur_score: result.face?.blurScore ?? null,
@@ -504,8 +512,8 @@ Deno.serve(async (req: Request) => {
         result.risk.factors.map((f: Record<string, unknown>) => ({
           risk_score_id: riskRow.id,
           code: String(f.code ?? "FACTOR"),
-          weight: Math.round(Number(f.weight ?? 0) * 100),
-          contribution: Math.round(Number(f.contribution ?? 0) * 100),
+          weight: clampScore(f.weight, 0),
+          contribution: clampScore(f.contribution, 0),
           explanation: String(f.explanation ?? ""),
         }))
       );

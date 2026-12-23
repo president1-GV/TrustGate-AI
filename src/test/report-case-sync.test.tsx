@@ -4,6 +4,7 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CaseDetailPage } from "@/pages/CaseDetailPage";
 import { ReportsPage } from "@/pages/ReportsPage";
+import { ExtractionPanel } from "@/components/screening/ExtractionPanel";
 import { useAuthStore } from "@/store/auth";
 
 vi.mock("react-router-dom", async (importOriginal) => {
@@ -271,6 +272,89 @@ describe("TRUSTGATE AI — Case Study & Reports Frontend Live Sync Suite", () =>
       expect(screen.getAllByText(/LOW \(12\)/i).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/CLEARED/i).length).toBeGreaterThan(0);
       expect(screen.getByText(/Document profile verified against Aadhaar schema/i)).toBeInTheDocument();
+      const dialog = screen.getByRole("dialog", { name: /Screening Report Dossier/i });
+      expect(dialog).toHaveAttribute("aria-modal", "true");
     });
+  });
+
+  it("SYNC-UI-03: CaseDetailPage preserves newer regenerated reportPreview even before case refetch returns", async () => {
+    const staleReport = {
+      id: "rep-stale-0001",
+      generated_by: "1400f02a-dbaa-40d0-9e56-de2d00d30b88",
+      format: "json",
+      payload: {},
+      created_at: "2026-12-22T10:00:00Z",
+    };
+
+    // Keep returning stale report to simulate delayed refetch
+    vi.mocked(dbModule.fetchCaseDetails).mockResolvedValue(makeCaseBundle([staleReport]));
+    vi.mocked(dbModule.saveReport).mockResolvedValueOnce("rep-fresh-9999");
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/cases/TG-LIVE-SYNC-999"]}>
+          <Routes>
+            <Route path="/cases/:id" element={<CaseDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const reportTab = await screen.findByRole("button", { name: /^Report$/i });
+    fireEvent.click(reportTab);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Saved dossier #rep-stal/i)).toBeInTheDocument();
+    });
+
+    const regenBtns = screen.getAllByRole("button", { name: /Regenerate Dossier/i });
+    fireEvent.click(regenBtns[0]);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Saved dossier #rep-fres/i)).toBeInTheDocument();
+    });
+
+    // Wait a tick to ensure the sync effect does not revert back to #rep-stal
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.getByText(/Saved dossier #rep-fres/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Saved dossier #rep-stal/i)).not.toBeInTheDocument();
+  });
+
+  it("SCALE-UI-01: ExtractionPanel renders percentage weights without inflating 0..100 values by 100x", () => {
+    const result: any = {
+      imageQuality: { score: 85, blur: 10, brightness: 120, contrast: 50, resolution: { width: 800, height: 600 }, issues: [] },
+      docDetect: { documentType: "passport", confidence: 0.95, aspectRatio: 1.42 },
+      ocr: { provider: "tesseract.js", rawText: "PASSPORT", overallConfidence: 0.9, fields: [] },
+      mrz: { present: false, applicability: "NOT_APPLICABLE", rawLines: [] },
+      validation: { issues: [], status: "PASS", summaryPass: 0, summaryWarn: 0, summaryHigh: 0, summaryCritical: 0 },
+      tampering: { probability: 1, confidence: 92, severity: "NONE", regions: [], verdict: "NO_ANOMALY_DETECTED" },
+      face: { detected: true, quality: 88, resultLabel: "FACE_DETECTED" },
+      identity: { score: 90, perField: [] },
+      risk: {
+        score: 22,
+        level: "LOW",
+        recommendedAction: "CLEAR",
+        engineVersion: "v2.5.0",
+        factors: [
+          { code: "tampering_risk", weight: 30, contribution: 0.3, explanation: "ELA clean." },
+          { code: "legacy_fraction", weight: 0.15, contribution: 1.5, explanation: "Legacy fraction weight." },
+        ],
+      },
+      findings: [],
+    };
+
+    render(<ExtractionPanel result={result} />);
+
+    // Open section 6 (risk) if collapsed
+    const riskToggle = screen.getByRole("button", { name: /6\. AI Risk Analysis/i });
+    if (!screen.queryByText(/Weight: 30%/i)) {
+      fireEvent.click(riskToggle);
+    }
+
+    expect(screen.getByText("Weight: 30%")).toBeInTheDocument();
+    expect(screen.getByText("Weight: 15%")).toBeInTheDocument();
+    expect(screen.queryByText("Weight: 3000%")).not.toBeInTheDocument();
   });
 });

@@ -563,7 +563,7 @@ export function ExtractionPanel({
                         <strong className="text-white font-mono">{factor.code}:</strong> {factor.explanation}
                       </div>
                       <Badge variant="default" className="text-[10px] font-mono bg-slate-800 text-slate-300">
-                        Weight: {(factor.weight * 100).toFixed(0)}%
+                        Weight: {Math.round(factor.weight > 1 ? factor.weight : factor.weight * 100)}%
                       </Badge>
                     </div>
                   ))}

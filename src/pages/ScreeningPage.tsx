@@ -1800,17 +1800,17 @@ export function ScreeningPage() {
                     <div
                       key={m.id}
                       className={cn(
-                        "flex items-center gap-2.5 rounded-xl border px-2.5 py-1.5 bg-ink-card/40 transition-colors",
+                        "flex items-center gap-1.5 rounded-xl border px-2 py-1.5 bg-ink-card/40 transition-colors",
                         t.border
                       )}
                     >
-                      <div className="flex flex-col items-center">
-                        <div className="h-6 w-6 rounded-full bg-ink-card border border-ink-border flex items-center justify-center text-[10px] font-bold tabular-nums text-slate-400">
+                      <div className="flex flex-col items-center shrink-0">
+                        <div className="h-5 w-5 rounded-full bg-ink-card border border-ink-border flex items-center justify-center text-[9px] font-bold tabular-nums text-slate-400">
                           {String(m.index).padStart(2, "0")}
                         </div>
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="text-xs font-semibold text-slate-200 truncate">
+                        <div className="text-[11px] font-semibold text-slate-200 truncate">
                           {m.label}
                         </div>
                         {m.message && (
@@ -1819,7 +1819,7 @@ export function ScreeningPage() {
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <div className="flex items-center gap-1 flex-shrink-0">
                         {typeof m.score === "number" &&
                           !Number.isNaN(m.score) &&
                           m.status !== "PROCESSING" &&
@@ -1833,7 +1833,7 @@ export function ScreeningPage() {
                         <Badge
                           className={cn(
                             t.chip,
-                            "min-w-[62px] py-0.5 justify-center text-[10px]"
+                            "min-w-[46px] px-1.5 py-0.5 justify-center text-[9px]"
                           )}
                         >
                           {m.status === "PROCESSING" ? (
@@ -1908,15 +1908,15 @@ export function ScreeningPage() {
                   size="lg"
                   disabled={!result || saving}
                   onClick={handleSaveCase}
-                  className="w-full font-bold shadow-sm cursor-pointer"
+                  className="w-full h-auto min-h-[44px] px-3 py-2.5 text-sm font-bold leading-tight whitespace-normal text-center shadow-sm cursor-pointer"
                 >
                   {saving ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> Saving Case...
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" /> <span>Saving Case...</span>
                     </>
                   ) : (
                     <>
-                      <Save className="h-4 w-4 mr-1.5" /> Save Case & Open Review
+                      <Save className="h-4 w-4 shrink-0" /> <span>Save Case &amp; Open Review</span>
                     </>
                   )}
                 </Button>
