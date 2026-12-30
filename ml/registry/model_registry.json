@@ -1,0 +1,32 @@
+{
+  "schema_version": "2.0.0",
+  "updated_at": "2026-12-30T19:01:49.846505+00:00",
+  "models": {
+    "doc_classifier_cnn:v1": {
+      "model_name": "doc_classifier_cnn",
+      "architecture": "CompactDocCNN (3 conv blocks + AdaptiveAvgPool + Linear)",
+      "version": "v1",
+      "task": "indian_synthetic_kyc_5class_document_classification",
+      "artifact_path": "ai\\checkpoints\\doc_classifier_cnn_v1.pt",
+      "artifact_sha256": "a2b36b948623ea52019d39675242943ec6fb37e4bafd9f583e5e2f983ed70019",
+      "dataset": {
+        "name": "local_synthetic_indian_kyc",
+        "dataset_sha256": "b63e42eeae084f93a0d69add859e1909085c085b6c9a4076bc89708373093672",
+        "split_sha256": "e8a37711639f7861b28327a10c2ea9927ac9636775af7e515e118036e99d94f4"
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "macro_precision": 1.0,
+        "macro_recall": 1.0,
+        "macro_f1": 1.0,
+        "inference_ms_per_image": 0.599,
+        "training_seconds": 34.34,
+        "final_val_accuracy": 1.0,
+        "epochs": 6
+      },
+      "parameters_count": 20117,
+      "author": "TRUSTGATE_AI_MLOPS",
+      "registered_at": "2026-12-30T19:01:49.846489+00:00"
+    }
+  }
+}
