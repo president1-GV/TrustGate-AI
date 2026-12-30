@@ -88,7 +88,10 @@ Deno.serve(async (req: Request) => {
         target_email: caller.email ?? null, hibp_prefix: prefix, hibp_breach_count: breachCount, origin_host: originHost,
         details: { context: typeof body.context === "string" ? body.context.slice(0, 40) : "password_update", provider: "haveibeenpwned-k-anonymity" },
       }]).select("id").single();
-      if (insErr) return send({ error: insErr.message }, 500);
+      if (insErr) {
+        console.error("[auth-security-check] record-hibp-outcome insert error:", insErr.message);
+        return send({ error: "Failed to record security verification outcome" }, 500);
+      }
       return send({ recorded: true, runId: runRow?.id, clean, breachCount, checkedAt: now }, 200);
     }
 
@@ -109,12 +112,16 @@ Deno.serve(async (req: Request) => {
         actor_id: caller.id, actor_role: role, verification_kind: kind, status: "PASS", target_email: caller.email ?? null,
         origin_host: originHost, details: { can_clear_cases: canClear, approval_status: profile.status, browser_label: browserLabel, email_confirmed: Boolean(caller.email_confirmed_at) },
       }]).select("id").single();
-      if (runErr) return send({ error: runErr.message }, 500);
+      if (runErr) {
+        console.error("[auth-security-check] verify-session insert error:", runErr.message);
+        return send({ error: "Failed to record session verification" }, 500);
+      }
       return send({ verified: true, runId: runRow?.id, userId: caller.id, email: caller.email, role, approvalStatus: profile.status, canClearCases: canClear, verifiedAt: now }, 200);
     }
 
     return send({ error: "Unsupported action" }, 400);
   } catch (err) {
-    return send({ error: err instanceof Error ? err.message : "Internal server error" }, 500);
+    console.error("[auth-security-check] unhandled error:", err instanceof Error ? err.message : String(err));
+    return send({ error: "Internal server error" }, 500);
   }
 });

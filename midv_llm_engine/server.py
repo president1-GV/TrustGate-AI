@@ -11,18 +11,25 @@ Unified FastAPI Microservice hosting:
 import os
 import sys
 import json
+import hmac
 import time
 import base64
 import io
+import logging
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 import numpy as np
 from PIL import Image
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import uvicorn
+
+# Decompression-bomb guard (40 MP cap)
+Image.MAX_IMAGE_PIXELS = 40_000_000
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+logger = logging.getLogger("trustgate.ai")
 
 # Ensure project root is in sys.path
 WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
@@ -49,12 +56,19 @@ app = FastAPI(
     description="Unified Forensic Microservice for AI-Based Fake Identity & Document Screening"
 )
 
+_DEFAULT_ALLOWED_ORIGINS = [
+    "https://trustgate-ai-ten.vercel.app",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+]
+_env_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_env_origins or _DEFAULT_ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
 # Engine Singletons
@@ -74,10 +88,26 @@ def load_weights() -> Dict[str, Any]:
 CURRENT_MODEL = load_weights()
 
 def decode_image(b64_str: str) -> Image.Image:
+    if not b64_str or not isinstance(b64_str, str):
+        raise HTTPException(status_code=400, detail="Empty image payload.")
     if "," in b64_str:
         b64_str = b64_str.split(",", 1)[1]
-    data = base64.b64decode(b64_str)
-    return Image.open(io.BytesIO(data)).convert("RGB")
+    if len(b64_str) > int(MAX_IMAGE_BYTES * 1.4):
+        raise HTTPException(status_code=413, detail="Image payload exceeds 20 MB limit.")
+    try:
+        data = base64.b64decode(b64_str, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 image encoding.")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Decoded image exceeds 20 MB limit.")
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        return img.convert("RGB")
+    except Image.DecompressionBombError:
+        raise HTTPException(status_code=413, detail="Image dimensions exceed safety limit.")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Malformed or unsupported image file.")
 
 # Request Models
 class OcrRequest(BaseModel):
@@ -110,8 +140,8 @@ class PredictRequest(BaseModel):
     sample: Optional[Dict[str, Any]] = None
 
 class TrainRequest(BaseModel):
-    epochs: int = 50
-    samples_per_class: int = 400
+    epochs: int = Field(default=50, ge=1, le=200)
+    samples_per_class: int = Field(default=400, ge=10, le=2000)
 
 @app.get("/health")
 def health():
@@ -149,7 +179,13 @@ def model_status():
     }
 
 @app.post("/model/train")
-def trigger_training(req: TrainRequest):
+def trigger_training(req: TrainRequest, x_api_key: Optional[str] = Header(default=None)):
+    expected_key = os.getenv("TRUSTGATE_AI_API_KEY", "").strip()
+    if expected_key:
+        if not x_api_key or not hmac.compare_digest(x_api_key.strip(), expected_key):
+            raise HTTPException(status_code=401, detail="Unauthorized: invalid API key.")
+    elif os.getenv("TRUSTGATE_ENV", "development").lower() == "production":
+        raise HTTPException(status_code=403, detail="Training endpoint disabled without TRUSTGATE_AI_API_KEY.")
     global CURRENT_MODEL
     res = train_model(epochs=req.epochs, samples_per_class=req.samples_per_class)
     CURRENT_MODEL = res
@@ -394,8 +430,11 @@ def process_ocr(req: OcrRequest):
             "latency_ms": total_latency,
             "capture_source": req.capture_source
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("OCR processing error")
+        raise HTTPException(status_code=500, detail="OCR processing failed.")
 
 @app.post("/api/v1/forensics")
 def process_forensics(req: ForensicsRequest):
@@ -409,8 +448,11 @@ def process_forensics(req: ForensicsRequest):
             image_hash=computed_hash,
             photo_bbox=req.photo_bbox
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Forensics processing error")
+        raise HTTPException(status_code=500, detail="Forensics analysis failed.")
 
 @app.post("/api/v1/deepfake")
 def process_deepfake(req: DeepfakeRequest):
@@ -425,8 +467,11 @@ def process_deepfake(req: DeepfakeRequest):
             image_hash=computed_hash,
             reference_doc_face=ref_face
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Deepfake processing error")
+        raise HTTPException(status_code=500, detail="Deepfake analysis failed.")
 
 def start_server(port: int = PORT):
     """Entrypoint function called by run_midv_service.py."""
