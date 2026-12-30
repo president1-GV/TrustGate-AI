@@ -124,14 +124,12 @@ export function ForensicSpecimenCard({
     }
   };
 
-  const effectiveHash =
-    documentHash ||
-    "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069";
+  const effectiveHash = documentHash || null;
 
-  const cleanDocType = String(documentType || "PASSPORT").toUpperCase();
-  const cleanCountry = String(countryCode || nationality || "IND").toUpperCase();
-  const cleanDocNum = String(documentNumber || caseCode || "A12345678");
-  const cleanName = String(fullName || "AUTHENTICATED TRAVELER");
+  const cleanDocType = String(documentType || "UNKNOWN").toUpperCase();
+  const cleanCountry = String(countryCode || nationality || "—").toUpperCase();
+  const cleanDocNum = String(documentNumber || "—");
+  const cleanName = String(fullName || "Not extracted");
 
   return (
     <div
@@ -148,7 +146,7 @@ export function ForensicSpecimenCard({
           </span>
         </div>
         <span className="text-[10px] font-mono text-slate-400 print:text-slate-600">
-          ACQUIRED VIA {source === "LIVE_CAMERA" ? "LIVE OPTICAL CAMERA" : "SCREEN INGESTION"}
+          ACQUIRED VIA {source === "LIVE_CAMERA" ? "LIVE OPTICAL CAMERA" : "FILE UPLOAD"}
         </span>
       </div>
 
@@ -164,7 +162,7 @@ export function ForensicSpecimenCard({
             <div className="mt-2 text-[10px] font-mono text-slate-400 print:text-slate-600 flex items-center justify-between px-2">
               <span>SPECIMEN: {cleanDocType}</span>
               <span className="truncate max-w-[240px]">
-                HASH: {effectiveHash.slice(0, 20)}…
+                HASH: {effectiveHash ? `${effectiveHash.slice(0, 20)}…` : "UNAVAILABLE"}
               </span>
             </div>
           </div>
@@ -178,12 +176,12 @@ export function ForensicSpecimenCard({
                   {cleanCountry}
                 </span>
                 <span className="text-[11px] font-bold tracking-wider uppercase text-slate-100 print:text-slate-900">
-                  {cleanDocType} · ICAO DOC 9303 TD-3
+                  {cleanDocType} · NO IMAGE PREVIEW
                 </span>
               </div>
-              <span className="text-[9px] font-mono text-emerald-400 print:text-emerald-700 font-semibold flex items-center gap-1">
+              <span className="text-[9px] font-mono text-slate-300 print:text-slate-700 font-semibold flex items-center gap-1">
                 <ShieldCheck className="h-3 w-3" />
-                DIGITALLY INGESTED
+                METADATA ONLY
               </span>
             </div>
 
@@ -193,10 +191,10 @@ export function ForensicSpecimenCard({
               <div className="col-span-1 rounded-lg border-2 border-dashed border-signal-blue/40 bg-slate-950/80 print:bg-slate-100 print:border-slate-400 p-2 flex flex-col items-center justify-center text-center aspect-[3/4]">
                 <ScanSearch className="h-8 w-8 text-signal-cyan print:text-slate-700 mb-1" />
                 <span className="text-[8px] font-mono text-slate-400 print:text-slate-600 uppercase">
-                  BIOMETRIC PORTRAIT
+                  PORTRAIT UNAVAILABLE
                 </span>
-                <span className="text-[7px] font-mono text-emerald-400 print:text-emerald-700">
-                  MATCH: 98.4%
+                <span className="text-[7px] font-mono text-slate-400 print:text-slate-600">
+                  UNVERIFIED
                 </span>
               </div>
 
@@ -236,7 +234,7 @@ export function ForensicSpecimenCard({
                       Date of Birth
                     </div>
                     <div className="font-mono text-slate-300 print:text-slate-800 text-[10px]">
-                      {dateOfBirth || "1988-06-14"}
+                      {dateOfBirth || "—"}
                     </div>
                   </div>
                   <div>
@@ -244,28 +242,26 @@ export function ForensicSpecimenCard({
                       Expiry Date
                     </div>
                     <div className="font-mono text-slate-300 print:text-slate-800 text-[10px]">
-                      {expiryDate || "2031-10-18"}
+                      {expiryDate || "—"}
                     </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Official ICAO 2-Line MRZ Visual Strip */}
-            <div className="rounded-lg bg-black/80 print:bg-slate-100 p-2 border border-slate-800 print:border-slate-300 font-mono text-[9px] tracking-widest text-slate-300 print:text-slate-900 space-y-0.5 overflow-hidden">
-              <div className="truncate">
-                {rawMrzLines?.[0] ||
-                  `P<${cleanCountry}${cleanName.replace(/\s+/g, "<").toUpperCase()}<<<<<<<<<<<<<<<<<<<<<`}
+            {rawMrzLines && rawMrzLines.length > 0 && (
+              <div className="rounded-lg bg-black/80 print:bg-slate-100 p-2 border border-slate-800 print:border-slate-300 font-mono text-[9px] tracking-widest text-slate-300 print:text-slate-900 space-y-0.5 overflow-hidden">
+                {rawMrzLines.map((line, i) => (
+                  <div key={i} className="truncate">{line}</div>
+                ))}
               </div>
-              <div className="truncate">
-                {rawMrzLines?.[1] ||
-                  `${cleanDocNum.padEnd(9, "<")}0${cleanCountry}8806144M3110182<<<<<<<<<<<<<<02`}
-              </div>
-            </div>
+            )}
 
             <div className="text-[9px] font-mono text-slate-400 print:text-slate-600 flex items-center justify-between pt-1">
-              <span>SECURITY THREAD: VERIFIED</span>
-              <span className="truncate max-w-[200px]">SHA-256: {effectiveHash.slice(0, 16)}…</span>
+              <span>AUTHENTICITY: NOT ESTABLISHED</span>
+              <span className="truncate max-w-[200px]">
+                SHA-256: {effectiveHash ? `${effectiveHash.slice(0, 16)}…` : "UNAVAILABLE"}
+              </span>
             </div>
           </div>
         )}
@@ -274,14 +270,16 @@ export function ForensicSpecimenCard({
       {/* Optical Provenance Audit Row */}
       <div className="p-2.5 rounded-lg border border-ink-border bg-ink-card/60 print:bg-slate-50 print:border-slate-300 flex items-center justify-between flex-wrap gap-2 text-xs font-mono">
         <div className="flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 text-emerald-400 print:text-emerald-700 shrink-0" />
+          <CheckCircle2 className={cn("h-4 w-4 shrink-0", effectiveHash ? "text-emerald-400 print:text-emerald-700" : "text-slate-500")} />
           <span className="text-slate-400 print:text-slate-600">SHA-256 Digest:</span>
           <span className="font-bold text-slate-200 print:text-slate-900 truncate max-w-sm sm:max-w-md">
-            {effectiveHash}
+            {effectiveHash || "Unavailable"}
           </span>
         </div>
         <span className="text-[11px] text-slate-500 print:text-slate-600">
-          STATUS: INGESTION SPECIMEN AUTHENTICATED
+          {effectiveHash
+            ? "STATUS: FILE HASH RECORDED (INTEGRITY ONLY — NOT AUTHENTICITY)"
+            : "STATUS: HASH UNAVAILABLE"}
         </span>
       </div>
     </div>

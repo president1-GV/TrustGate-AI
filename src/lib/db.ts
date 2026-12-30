@@ -443,6 +443,8 @@ export interface CaseDetailBundle {
     level: RiskLevel;
     recommended_action: string;
     engine_version: string;
+    isFallback?: boolean;
+    incompleteEvidence?: boolean;
     factors: {
       id: string;
       code: string;
@@ -451,6 +453,8 @@ export interface CaseDetailBundle {
       explanation: string;
     }[];
   } | null;
+  fallbackUsed?: boolean;
+  retrievalWarnings?: string[];
   findings: {
     id: string;
     title: string;
@@ -861,6 +865,28 @@ export async function fetchCaseDetails(
       ]);
 
     let docsData = docsRes.data;
+    let fallbackUsed = false;
+    const retrievalWarnings: string[] = [];
+
+    if (docsRes.error) {
+      retrievalWarnings.push(`Relational document query failed: ${docsRes.error.message || "unknown error"}`);
+    }
+    if (valRes.error) {
+      retrievalWarnings.push(`Validation results query failed: ${valRes.error.message || "unknown error"}`);
+    }
+    if (riskRes.error) {
+      retrievalWarnings.push(`Risk assessment query failed: ${riskRes.error.message || "unknown error"}`);
+    }
+    if (findingsRes.error) {
+      retrievalWarnings.push(`Findings query failed: ${findingsRes.error.message || "unknown error"}`);
+    }
+    if (reportsRes.error) {
+      retrievalWarnings.push(`Reports query failed: ${reportsRes.error.message || "unknown error"}`);
+    }
+    if (auditsRes.error) {
+      retrievalWarnings.push(`Audit logs query failed: ${auditsRes.error.message || "unknown error"}`);
+    }
+
     if (docsRes.error || !docsData || docsData.length === 0) {
       try {
         const plainDocs = await supabase.from("documents")
@@ -868,30 +894,68 @@ export async function fetchCaseDetails(
           .eq("case_id", targetCaseId)
           .order("created_at", { ascending: true });
         if (plainDocs.data && plainDocs.data.length > 0) {
-          const firstDoc = plainDocs.data[0];
-          const [ocrQ, mrzQ, tampQ, faceQ, imgQ] = await Promise.all([
-            supabase.from("ocr_results").select("id,provider,raw_text,overall_confidence").eq("document_id", firstDoc.id).maybeSingle(),
-            supabase.from("mrz_results").select("id,present,format,document_number,date_of_birth,expiry_date,nationality,sex,check_digits_valid,composite_valid,raw_lines").eq("document_id", firstDoc.id).maybeSingle(),
-            supabase.from("tampering_results").select("id,probability,confidence,severity").eq("document_id", firstDoc.id).maybeSingle(),
-            supabase.from("face_results").select("id,detected,quality,similarity,pose_yaw,pose_pitch,blur_score,result_label,bounding_box").eq("document_id", firstDoc.id).maybeSingle(),
-            supabase.from("document_images").select("id,document_id,kind,storage_url,storage_key").eq("document_id", firstDoc.id),
-          ]);
-          const docImages = imgQ.data || [];
-          const bestImg = docImages.find((i: any) => i.storage_url && !i.storage_url.startsWith("blob:")) || docImages[0];
-          docsData = [{
-            ...firstDoc,
-            storage_url: firstDoc.storage_url && !firstDoc.storage_url.startsWith("blob:") ? firstDoc.storage_url : (bestImg?.storage_url || firstDoc.storage_url),
-            storage_key: firstDoc.storage_key || bestImg?.storage_key,
-            storage_bucket: firstDoc.storage_bucket || "screening-documents",
-            images: docImages,
-            ocr: ocrQ.data ? [{ ...ocrQ.data, fields: [] }] : [],
-            mrz: mrzQ.data ? [mrzQ.data] : [],
-            tampering: tampQ.data ? [{ ...tampQ.data, regions: [] }] : [],
-            face: faceQ.data ? [faceQ.data] : [],
-          }];
+          fallbackUsed = true;
+          docsData = await Promise.all(
+            plainDocs.data.map(async (plainDoc: any) => {
+              const [ocrQ, mrzQ, tampQ, faceQ, imgQ] = await Promise.all([
+                supabase.from("ocr_results").select("id,provider,raw_text,overall_confidence").eq("document_id", plainDoc.id).maybeSingle(),
+                supabase.from("mrz_results").select("id,present,format,document_number,date_of_birth,expiry_date,nationality,sex,check_digits_valid,composite_valid,raw_lines").eq("document_id", plainDoc.id).maybeSingle(),
+                supabase.from("tampering_results").select("id,probability,confidence,severity").eq("document_id", plainDoc.id).maybeSingle(),
+                supabase.from("face_results").select("id,detected,quality,similarity,pose_yaw,pose_pitch,blur_score,result_label,bounding_box").eq("document_id", plainDoc.id).maybeSingle(),
+                supabase.from("document_images").select("id,document_id,kind,storage_url,storage_key").eq("document_id", plainDoc.id),
+              ]);
+
+              let ocrFieldsData: any[] = [];
+              if (ocrQ.error) {
+                retrievalWarnings.push(`OCR result fallback failed for document ${plainDoc.id}`);
+              } else if (ocrQ.data?.id) {
+                const ocrFieldsQ = await supabase
+                  .from("ocr_fields")
+                  .select("id,field_name,field_value,confidence,bounding_box,source,validation_status")
+                  .eq("ocr_result_id", ocrQ.data.id);
+                if (ocrFieldsQ.error) {
+                  retrievalWarnings.push(`OCR fields fallback failed for document ${plainDoc.id}`);
+                } else if (Array.isArray(ocrFieldsQ.data)) {
+                  ocrFieldsData = ocrFieldsQ.data;
+                }
+              }
+
+              let tampRegionsData: any[] = [];
+              if (tampQ.error) {
+                retrievalWarnings.push(`Tampering result fallback failed for document ${plainDoc.id}`);
+              } else if (tampQ.data?.id) {
+                const tampRegionsQ = await supabase
+                  .from("tampering_regions")
+                  .select("id,manipulation_type,region_label,bounding_box,evidence,probability")
+                  .eq("tampering_result_id", tampQ.data.id);
+                if (tampRegionsQ.error) {
+                  retrievalWarnings.push(`Tampering regions fallback failed for document ${plainDoc.id}`);
+                } else if (Array.isArray(tampRegionsQ.data)) {
+                  tampRegionsData = tampRegionsQ.data;
+                }
+              }
+
+              const docImages = imgQ.data || [];
+              const bestImg = docImages.find((i: any) => i.storage_url && !i.storage_url.startsWith("blob:")) || docImages[0];
+              return {
+                ...plainDoc,
+                storage_url: plainDoc.storage_url && !plainDoc.storage_url.startsWith("blob:") ? plainDoc.storage_url : (bestImg?.storage_url || plainDoc.storage_url),
+                storage_key: plainDoc.storage_key || bestImg?.storage_key,
+                storage_bucket: plainDoc.storage_bucket || "screening-documents",
+                images: docImages,
+                ocr: ocrQ.data ? [{ ...ocrQ.data, fields: ocrFieldsData }] : [],
+                mrz: mrzQ.data ? [mrzQ.data] : [],
+                tampering: tampQ.data ? [{ ...tampQ.data, regions: tampRegionsData }] : [],
+                face: faceQ.data ? [faceQ.data] : [],
+              };
+            })
+          );
+        } else if (plainDocs.error) {
+          retrievalWarnings.push(`Fallback document query failed: ${plainDocs.error.message || "unknown error"}`);
         }
       } catch (docFallbackErr) {
         console.warn("[TrustGate] Plain docs fallback warning:", docFallbackErr);
+        retrievalWarnings.push("Fallback document retrieval threw an unexpected error.");
       }
     }
 
@@ -978,6 +1042,8 @@ export async function fetchCaseDetails(
           level: riskRaw.level as RiskLevel,
           recommended_action: riskRaw.recommended_action,
           engine_version: riskRaw.engine_version,
+          isFallback: false,
+          incompleteEvidence: !Array.isArray(riskRaw.factors) || riskRaw.factors.length === 0,
           factors: Array.isArray(riskRaw.factors) ? riskRaw.factors : [],
         }
       : row.risk_score !== null && row.risk_score !== undefined
@@ -985,8 +1051,11 @@ export async function fetchCaseDetails(
           id: `derived-${row.id}`,
           score: row.risk_score,
           level: (row.risk_level ?? "LOW") as RiskLevel,
-          recommended_action: row.risk_level === "HIGH" ? "ESCALATE" : row.risk_level === "MEDIUM" ? "REVIEW" : "CLEAR",
-          engine_version: "2.1.0",
+          recommended_action:
+            "MANUAL_REVIEW — Supporting risk assessment record unavailable; verify original evidence.",
+          engine_version: "UNAVAILABLE (case summary only)",
+          isFallback: true,
+          incompleteEvidence: true,
           factors: [],
         }
       : null;
@@ -1010,6 +1079,8 @@ export async function fetchCaseDetails(
       findings: findingsRes.data ?? [],
       reports: reportsRes.data ?? [],
       audits,
+      fallbackUsed,
+      retrievalWarnings,
     };
   } catch (err) {
     if (isOfflineOrAirGap()) {

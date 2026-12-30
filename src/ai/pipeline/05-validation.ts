@@ -1,15 +1,20 @@
 import type { MrzResult, OcrResult, ValidationIssue, ValidationResult } from "../types";
 import { parseISO, isValid, isBefore, differenceInDays } from "date-fns";
+import { validateDocumentDate } from "../../lib/dateValidation";
+import { classifyAadhaarEvidence, validateAadhaarNumber } from "../../lib/aadhaarValidation";
 
 function fieldValue(fields: { fieldName: string; fieldValue?: string | null }[], name: string): string {
   const f = fields.find((x) => x.fieldName === name);
   return (f?.fieldValue as string) || "";
 }
 
-function safeParseDate(s: string): Date | null {
+function safeParseDate(s: string, field: "DATE_OF_BIRTH" | "EXPIRY_DATE" | "ISSUE_DATE" | "GENERIC" = "GENERIC"): Date | null {
   if (!s) return null;
+  const checked = validateDocumentDate(s, field);
+  if (checked.status !== "VALID" || !checked.normalizedValue) return null;
+  if (/^\d{4}$/.test(checked.normalizedValue)) return null;
   try {
-    const d = parseISO(s);
+    const d = parseISO(checked.normalizedValue);
     if (isValid(d)) return d;
   } catch { /* ignore */ }
   return null;
@@ -24,21 +29,11 @@ export async function validateCase(input: {
   const { ocr, mrz, docType, countryCode } = input;
   const issues: ValidationIssue[] = [];
 
-  const rawTextUpper = (ocr.rawText || "").toUpperCase();
+  const aadhaarEvidence = classifyAadhaarEvidence(ocr.rawText || "");
   const isAadhaar =
     docType === "aadhaar" ||
-    rawTextUpper.includes("AADHAAR") ||
-    rawTextUpper.includes("AADHAR") ||
-    rawTextUpper.includes("ADHAAR") ||
-    rawTextUpper.includes("UNIQUE IDENTIFICATION") ||
-    rawTextUpper.includes("UIDAI") ||
-    rawTextUpper.includes("MERA AADHAAR") ||
-    rawTextUpper.includes("MERI PEHCHAN") ||
-    rawTextUpper.includes("आधार") ||
-    rawTextUpper.includes("भारत सरकार") ||
-    ocr.fields.some((f) => f.fieldName === "ISSUING_AUTHORITY" && f.fieldValue?.includes("UIDAI")) ||
-    (ocr.fields.some((f) => f.fieldName === "NATIONALITY" && f.fieldValue === "IND") &&
-      ocr.fields.some((f) => f.fieldName === "DOCUMENT_NUMBER" && /\d{4}/.test(f.fieldValue || "")));
+    aadhaarEvidence.isAadhaar ||
+    ocr.fields.some((f) => f.fieldName === "ISSUING_AUTHORITY" && f.fieldValue?.includes("UIDAI"));
 
   const requiredFields = isAadhaar
     ? ["FULL_NAME", "DOCUMENT_NUMBER"]
@@ -102,14 +97,17 @@ export async function validateCase(input: {
     });
   }
 
-  const dateFields = isAadhaar ? ["DATE_OF_BIRTH"] : ["DATE_OF_BIRTH", "EXPIRY_DATE", "ISSUE_DATE"];
+  const dateFields: Array<"DATE_OF_BIRTH" | "EXPIRY_DATE" | "ISSUE_DATE"> = isAadhaar
+    ? ["DATE_OF_BIRTH"]
+    : ["DATE_OF_BIRTH", "EXPIRY_DATE", "ISSUE_DATE"];
   const badDates: string[] = [];
   let datesTested = 0;
   for (const df of dateFields) {
     const v = fieldValue(ocr.fields, df);
     if (v) {
       datesTested++;
-      if (!safeParseDate(v)) badDates.push(df);
+      const checked = validateDocumentDate(v, df);
+      if (checked.status !== "VALID") badDates.push(df);
     }
   }
 
@@ -134,8 +132,8 @@ export async function validateCase(input: {
     });
   }
 
-  const issueD = safeParseDate(fieldValue(ocr.fields, "ISSUE_DATE"));
-  const expD = safeParseDate(fieldValue(ocr.fields, "EXPIRY_DATE"));
+  const issueD = safeParseDate(fieldValue(ocr.fields, "ISSUE_DATE"), "ISSUE_DATE");
+  const expD = safeParseDate(fieldValue(ocr.fields, "EXPIRY_DATE"), "EXPIRY_DATE");
   if (isAadhaar) {
     issues.push({
       ruleCode: "issue_before_expiry",
@@ -196,13 +194,37 @@ export async function validateCase(input: {
   }
 
   const docNum = fieldValue(ocr.fields, "DOCUMENT_NUMBER");
-  if (docNum && docNum.length >= 6) {
+  if (isAadhaar) {
+    if (!docNum) {
+      issues.push({
+        ruleCode: "doc_number_format",
+        severity: "WARNING",
+        message: "Unable to validate Aadhaar number: not reliably extracted. Manual review required.",
+        details: { status: "REVIEW_REQUIRED" },
+      });
+    } else {
+      const check = validateAadhaarNumber(docNum);
+      if (check.formatValid) {
+        issues.push({
+          ruleCode: "doc_number_format",
+          severity: "PASS",
+          message: check.reason,
+          details: { status: check.status, formatOnly: true },
+        });
+      } else {
+        issues.push({
+          ruleCode: "doc_number_format",
+          severity: "HIGH",
+          message: `Invalid Aadhaar number format (${check.status}): ${check.reason}`,
+          details: { status: check.status, reason: check.reason },
+        });
+      }
+    }
+  } else if (docNum && docNum.length >= 6) {
     issues.push({
       ruleCode: "doc_number_format",
       severity: "PASS",
-      message: isAadhaar
-        ? `Aadhaar 12-digit UID format verified (${docNum}).`
-        : `Document number format valid (length=${docNum.length}).`,
+      message: `Document number format valid (length=${docNum.length}; format integrity only, not identity verification).`,
     });
   } else {
     issues.push({

@@ -161,8 +161,9 @@ describe("REAL-TIME LIVE DATABASE DIGITAL SIGNATURES & FORENSIC SPECIMEN SUITE",
     expect(screen.getAllByText(/ANJALI SHARMA/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Z98765432/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/1992-04-12/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/DIGITALLY INGESTED/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/BIOMETRIC PORTRAIT/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/METADATA ONLY/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/PORTRAIT UNAVAILABLE/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/AUTHENTICITY: NOT ESTABLISHED/i).length).toBeGreaterThan(0);
   });
 
   it("SPEC-003: ForensicSpecimenCard never displays an image from a previous screening or different case", async () => {

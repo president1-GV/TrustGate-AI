@@ -127,16 +127,23 @@ export async function computeRisk(input: {
     rawScore = Math.max(rawScore, 88);
   }
 
-  // If credential has NO MRZ and NO face portrait, enforce high risk rejection (only on MRZ-applicable travel docs)
-  if (!mrz.present && !face.detected && !isNonMrz) {
+  const insufficientExtraction =
+    validation.status === "INSUFFICIENT_EVIDENCE" ||
+    ocr.fields.length === 0 ||
+    (ocr.overallConfidence < 0.5 && ocr.fields.length <= 1);
+
+  // If credential has NO MRZ and NO face portrait on an MRZ-applicable doc with readable OCR, escalate to high risk
+  // Otherwise treat low-confidence / unextracted scans as INCONCLUSIVE manual review (not automatic fraud 90/100)
+  const appliedMissingMrzFaceFloor = !mrz.present && !face.detected && !isNonMrz && !insufficientExtraction;
+  if (appliedMissingMrzFaceFloor) {
     rawScore = Math.max(rawScore, 90);
   }
 
   // If critical validation issues occurred (and not merely inconclusive OCR evidence)
   if (validation.summaryCritical > 0 && validation.status !== "INSUFFICIENT_EVIDENCE") {
     rawScore = Math.max(rawScore, 85);
-  } else if (validation.status === "INSUFFICIENT_EVIDENCE" || ocr.fields.length === 0) {
-    // Missing OCR evidence must not automatically declare a credential fraudulent
+  } else if (insufficientExtraction && !isBiometricMismatch) {
+    // Missing or degraded OCR evidence must not automatically declare a credential fraudulent
     rawScore = Math.min(rawScore, 58);
   }
 
@@ -217,6 +224,24 @@ export async function computeRisk(input: {
     contribution: weights.identityScore * (100 - components.identityScore),
     explanation: `Cross-field identity consistency score ${components.identityScore.toFixed(0)}/100 across ${identity.perField?.length ?? 0} assertions.`,
   });
+
+  if (appliedMissingMrzFaceFloor) {
+    factors.push({
+      code: "mrz_and_portrait_absent_floor",
+      weight: 0,
+      contribution: Math.max(0, Math.round(90 - clamp(rawSum / totalWeights, 0, 100))),
+      explanation:
+        "Policy escalation floor (90/100): neither MRZ nor facial portrait was detected on an MRZ-applicable credential despite readable OCR.",
+    });
+  } else if (insufficientExtraction && !isBiometricMismatch) {
+    factors.push({
+      code: "insufficient_evidence_cap",
+      weight: 0,
+      contribution: 0,
+      explanation:
+        "OCR extraction yielded insufficient or low-confidence text. Risk score capped for manual human review rather than treated as confirmed fraud.",
+    });
+  }
 
   let level: RiskResult["level"];
   if (rawScore < 30) level = "LOW";

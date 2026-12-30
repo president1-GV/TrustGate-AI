@@ -1,68 +1,53 @@
 import type { OcrResult, OcrField } from "../types";
 import { createWorker } from "tesseract.js";
 import { rotateCanvas } from "../../lib/imageProcessing";
+import { parseStrictDate } from "../../lib/dateValidation";
+import {
+  classifyAadhaarEvidence,
+  detectIndicScripts,
+  extractAadhaarNumberFromText,
+  validateAadhaarNumber,
+} from "../../lib/aadhaarValidation";
 
-function parseDate(text: string): string | null {
-  const iso = text.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
-  if (iso) return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+function parseDate(
+  text: string,
+  field: "DATE_OF_BIRTH" | "EXPIRY_DATE" | "ISSUE_DATE" | "GENERIC" = "GENERIC"
+): string | null {
+  return parseStrictDate(text, field);
+}
 
-  const dmy = text.match(/(\d{1,2})[\/\-\.\s](\d{1,2})[\/\-\.\s](\d{4})/);
-  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+/**
+ * Heuristic readability score used to choose between 0°, 90°, 180°, and 270° OCR orientations.
+ * Rewards Tesseract confidence, recognizable identity keywords, and valid dates; penalizes upside-down artifacts.
+ */
+function scoreOrientationCandidate(text: string, conf: number): number {
+  const trimmed = (text || "").trim();
+  if (trimmed.length === 0) return 0;
 
-  // Handle OCR noise where slash is recognized as 7 or digit in DOB: e.g. DOB: 210772006 or 21072006
-  const dobNoise = text.match(/(?:DOB|Birth|Date\s+of\s+Birth)[:\s]*(\d{2})[0-9/\-\.]?(\d{2})[0-9/\-\.]?(\d{4})/i);
-  if (dobNoise) {
-    const day = dobNoise[1];
-    const month = dobNoise[2];
-    const year = dobNoise[3];
-    const dNum = parseInt(day, 10);
-    const mNum = parseInt(month, 10);
-    if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
-      return `${year}-${month}-${day}`;
-    }
+  let score = conf * 100;
+  const keywordHits = (
+    trimmed.match(
+      /\b(PASSPORT|AADHAAR|UIDAI|GOVERNMENT|INDIA|BHARAT|UNIQUE|IDENTIFICATION|ENROLMENT|DOB|BIRTH|DATE|NAME|MALE|FEMALE|ADDRESS|AUTHORITY|NATIONALITY|REPUBLIC|DOWNLOAD|P<[A-Z]{3})\b/gi
+    ) || []
+  ).length;
+  score += Math.min(45, keywordHits * 7);
+
+  // Valid calendar dates strongly signal upright reading orientation
+  if (parseStrictDate(trimmed, "GENERIC")) {
+    score += 12;
   }
 
-  // Handle 8-digit continuous date in line mentioning DOB: e.g. 21072006
-  if (/DOB|Birth/i.test(text)) {
-    const eight = text.match(/\b(\d{2})(\d{2})(\d{4})\b/);
-    if (eight) {
-      const dNum = parseInt(eight[1], 10);
-      const mNum = parseInt(eight[2], 10);
-      if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
-        return `${eight[3]}-${eight[2]}-${eight[1]}`;
-      }
-    }
-    const yob = text.match(/(?:Year\s+of\s+Birth|Birth\s*Year)[:\s]*(\d{4})/i);
-    if (yob) {
-      return `${yob[1]}-01-01`;
-    }
+  // Penalize upside-down / backwards OCR fragments commonly emitted by Tesseract at 180°
+  if (/peojumoq|UoIRIdUID|uoIRIdUID|8T02|8102\/90/i.test(trimmed)) {
+    score -= 40;
   }
 
-  const mdy = text.match(
-    /(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})[,\s]+(\d{4})/i
-  );
-  if (mdy) {
-    const months: Record<string, string> = {
-      JAN: "01", FEB: "02", MAR: "03", APR: "04", MAY: "05", JUN: "06",
-      JUL: "07", AUG: "08", SEP: "09", OCT: "10", NOV: "11", DEC: "12",
-    };
-    const mm = months[mdy[1].toUpperCase().slice(0, 3)];
-    if (mm) return `${mdy[3]}-${mm}-${mdy[2].padStart(2, "0")}`;
-  }
+  // Reward high proportion of clean alphanumeric characters
+  const alphaNum = (trimmed.match(/[A-Za-z0-9]/g) || []).length;
+  const ratio = alphaNum / Math.max(1, trimmed.length);
+  score += ratio * 15;
 
-  const ddmmmyyyy = text.match(
-    /(\d{1,2})\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*(\d{4})/i
-  );
-  if (ddmmmyyyy) {
-    const months: Record<string, string> = {
-      JAN: "01", FEB: "02", MAR: "03", APR: "04", MAY: "05", JUN: "06",
-      JUL: "07", AUG: "08", SEP: "09", OCT: "10", NOV: "11", DEC: "12",
-    };
-    const mm = months[ddmmmyyyy[2].toUpperCase().slice(0, 3)];
-    if (mm) return `${ddmmmyyyy[3]}-${mm}-${ddmmmyyyy[1].padStart(2, "0")}`;
-  }
-
-  return null;
+  return score;
 }
 
 function enrichOcrFields(
@@ -72,123 +57,147 @@ function enrichOcrFields(
 ): OcrField[] {
   const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const zeroBBox = { x: 0, y: 0, w: 0, h: 0 };
-  const conf = Math.max(0.85, baseConfidence);
+  const conf = Math.min(1, Math.max(0.05, Number.isFinite(baseConfidence) ? baseConfidence : 0.05));
 
-  const isAadhaarDoc =
-    /Unique\s+Identification\s+Authority/i.test(rawText) ||
-    /Aadhaar|Aadhar|Adhaar|UIDAI|Mera\s+Aadhaar|Meri\s+Pehchan/i.test(rawText) ||
-    /आधार|भारत\s*सरकार/u.test(rawText) ||
-    (/Government\s+of\s+India|Govt\s+of\s+India/i.test(rawText) && (/Enrolment|VID|UID/i.test(rawText) || /\d{4}/.test(rawText))) ||
-    /\b[2-9]\d{3}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4}\b/.test(rawText) ||
-    /(?:X{4}|[xX]{4}|\*{4}|•{4})[\s\-]+(?:X{4}|[xX]{4}|\*{4}|•{4})[\s\-]+\d{4}/.test(rawText);
+  const aadhaarEvidence = classifyAadhaarEvidence(rawText);
+  const isAadhaarDoc = aadhaarEvidence.isAadhaar;
 
   if (isAadhaarDoc) {
-    // 1. Aadhaar 12-digit Number or Masked Number
-    let aadhaarNum: string | null = null;
-    const uidMatch = rawText.match(/(?:Your\s+Aadhaar\s+No\.?|Aadhaar\s+No\.?|UID\s*[:\-]?)\s*[:\-]?\s*([2-9]\d{3}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4})/i);
-    if (uidMatch) {
-      aadhaarNum = uidMatch[1].replace(/[\s\-]/g, "").replace(/(\d{4})(\d{4})(\d{4})/, "$1 $2 $3");
-    }
-    if (!aadhaarNum) {
-      const match12 = rawText.match(/\b([2-9]\d{3}\s\d{4}\s\d{4})\b/);
-      if (match12) {
-        aadhaarNum = match12[1];
-      }
-    }
-    if (!aadhaarNum) {
-      const matchHyphen = rawText.match(/\b([2-9]\d{3}\-\d{4}\-\d{4})\b/);
-      if (matchHyphen) {
-        aadhaarNum = matchHyphen[1].replace(/-/g, " ");
-      }
-    }
-    if (!aadhaarNum) {
-      const match12NoSpace = rawText.match(/\b([2-9]\d{11})\b/);
-      if (match12NoSpace) {
-        aadhaarNum = match12NoSpace[1].replace(/(\d{4})(\d{4})(\d{4})/, "$1 $2 $3");
-      }
-    }
-    if (!aadhaarNum) {
-      const maskedMatch = rawText.match(/((?:X{4}|[xX]{4}|\*{4}|•{4})[\s\-]+(?:X{4}|[xX]{4}|\*{4}|•{4})[\s\-]+\d{4})/);
-      if (maskedMatch) {
-        aadhaarNum = maskedMatch[1].replace(/[\-]/g, " ");
-      }
-    }
+    // 1. Aadhaar 12-digit Number (Verhoeff-checked) or Masked Aadhaar — NEVER accept 10-digit/VID/enrolment!
+    const extractedAadhaar = extractAadhaarNumberFromText(rawText);
+    const existingDocNumIdx = fields.findIndex((f) => f.fieldName === "DOCUMENT_NUMBER");
 
-    if (aadhaarNum) {
-      const existingDocNum = fields.find((f) => f.fieldName === "DOCUMENT_NUMBER");
-      if (existingDocNum) {
-        // Overwrite if existing was a 10-digit mobile number, noise, or missing spaces
-        if (!existingDocNum.fieldValue || existingDocNum.fieldValue.replace(/\s+/g, "").length !== 12 || /^[6-9]\d{9}$/.test(existingDocNum.fieldValue)) {
-          existingDocNum.fieldValue = aadhaarNum;
-          existingDocNum.confidence = Math.max(existingDocNum.confidence, 0.95);
-        }
-      } else {
-        fields.push({
-          fieldName: "DOCUMENT_NUMBER",
-          fieldValue: aadhaarNum,
-          confidence: 0.95,
-          boundingBox: zeroBBox,
-          source: "ocr",
-        });
-      }
-    }
-
-    // 2. Nationality (Always IND for Aadhaar)
-    const existingNat = fields.find((f) => f.fieldName === "NATIONALITY");
-    if (existingNat) {
-      existingNat.fieldValue = "IND";
-      existingNat.confidence = Math.max(existingNat.confidence, 0.98);
-    } else {
-      fields.push({
-        fieldName: "NATIONALITY",
-        fieldValue: "IND",
-        confidence: 0.98,
+    if (extractedAadhaar.value && extractedAadhaar.validation?.formatValid) {
+      const validatedField: OcrField = {
+        fieldName: "DOCUMENT_NUMBER",
+        fieldValue: extractedAadhaar.value,
+        confidence: conf,
         boundingBox: zeroBBox,
         source: "ocr",
+        validationStatus: "PASS",
+        validationReason: extractedAadhaar.validation.reason,
+      };
+      if (existingDocNumIdx !== -1) {
+        fields[existingDocNumIdx] = {
+          ...fields[existingDocNumIdx],
+          ...validatedField,
+          confidence: Math.min(fields[existingDocNumIdx].confidence || conf, conf),
+        };
+      } else {
+        fields.push(validatedField);
+      }
+    } else if (existingDocNumIdx !== -1) {
+      // Check whether the pre-existing candidate actually passes Aadhaar validation
+      const existingCheck = validateAadhaarNumber(fields[existingDocNumIdx].fieldValue);
+      if (existingCheck.formatValid && existingCheck.normalized) {
+        fields[existingDocNumIdx].fieldValue = existingCheck.normalized;
+        fields[existingDocNumIdx].validationStatus = "PASS";
+        fields[existingDocNumIdx].validationReason = existingCheck.reason;
+      } else {
+        // Reject bogus 10-digit numbers (e.g. 1871172020), VIDs, enrolment IDs, or garbage!
+        fields.splice(existingDocNumIdx, 1);
+      }
+    }
+
+    // 2. Issuing Country = India (DO NOT infer NATIONALITY — Aadhaar is NOT proof of citizenship!)
+    const existingCountry = fields.find((f) => f.fieldName === "ISSUING_COUNTRY");
+    if (existingCountry) {
+      existingCountry.fieldValue = "India";
+      existingCountry.validationStatus = "PASS";
+      existingCountry.validationReason = "Derived from multi-signal UIDAI/Aadhaar classification (not proof of nationality).";
+    } else {
+      fields.push({
+        fieldName: "ISSUING_COUNTRY",
+        fieldValue: "India",
+        confidence: conf,
+        boundingBox: zeroBBox,
+        source: "ocr",
+        validationStatus: "PASS",
+        validationReason: "Derived from multi-signal UIDAI/Aadhaar classification (not proof of nationality).",
       });
     }
 
-    // 3. Issuing Authority
+    // Remove any wrongly inferred NATIONALITY unless text explicitly states Indian citizenship/nationality
+    const hasExplicitNationality = /\b(?:Nationality|Citizenship)\s*[:\-]\s*(?:Indian|IND)\b/i.test(rawText);
+    if (!hasExplicitNationality) {
+      const natIdx = fields.findIndex((f) => f.fieldName === "NATIONALITY");
+      if (natIdx !== -1 && /^(?:IND|INDIA|INDIAN)$/i.test(fields[natIdx].fieldValue || "")) {
+        fields.splice(natIdx, 1);
+      }
+    }
+
+    // 3. Issuing Authority (UIDAI — real confidence, never hardcoded 0.98)
     const existingAuth = fields.find((f) => f.fieldName === "ISSUING_AUTHORITY");
     if (existingAuth) {
-      if (!existingAuth.fieldValue || !existingAuth.fieldValue.includes("UIDAI")) {
-        existingAuth.fieldValue = "UIDAI (Govt of India)";
-      }
+      existingAuth.fieldValue = "Unique Identification Authority of India (UIDAI)";
+      existingAuth.confidence = Math.min(existingAuth.confidence || conf, conf);
+      existingAuth.validationStatus = "PASS";
+      existingAuth.validationReason = `Classified via signals: ${aadhaarEvidence.signals.join(", ")}`;
     } else {
       fields.push({
         fieldName: "ISSUING_AUTHORITY",
-        fieldValue: "UIDAI (Govt of India)",
-        confidence: 0.98,
+        fieldValue: "Unique Identification Authority of India (UIDAI)",
+        confidence: conf,
         boundingBox: zeroBBox,
         source: "ocr",
+        validationStatus: "PASS",
+        validationReason: `Classified via signals: ${aadhaarEvidence.signals.join(", ")}`,
       });
     }
 
-    // 4. Full Name for Aadhaar
-    const existingName = fields.find((f) => f.fieldName === "FULL_NAME");
-    if (existingName?.fieldValue) {
-      existingName.fieldValue = existingName.fieldValue
-        .replace(/^(SL|Sh\.|Sri|Shri|Smt\.|Mr\.|Mrs\.|Kumari|Ms\.)\s+/i, "")
+    // 4. Full Name for Aadhaar (supports ALL-CAPS, mixed-case, initials, multi-word & regional scripts)
+    const NON_NAME_PATTERNS =
+      /Government|Govt|Authority|Unique|Identification|Enrolment|Enrollment|Address|Gali|VTC|District|Dist|State|PIN|Mobile|Phone|Aadhaar|Aadhar|Adhaar|UIDAI|Mera|Meri|Pehchan|Download|Issued|India|Bharat|Male|Female|Transgender|DOB|Birth|Year\s+of\s+Birth|VID|Help|www\.|uidai\.gov|1947|S\/O|D\/O|W\/O|C\/O|भारत|सरकार|आधार|प्राधिकरण|पता|जन्म|पुरुष|महिला|ஆதார்|அடையாளம்|முகவரி/iu;
+
+    const cleanNameCandidate = (raw: string): string =>
+      raw
+        .replace(/^(SL|Sh\.|Sri|Shri|Smt\.|Mr\.|Mrs\.|Kumari|Ms\.|To)\s+/i, "")
+        .replace(/\s{2,}/g, " ")
         .trim();
-    } else {
+
+    const isPlausibleName = (raw: string): boolean => {
+      const cleaned = cleanNameCandidate(raw);
+      if (cleaned.length < 3 || cleaned.length > 60) return false;
+      if (NON_NAME_PATTERNS.test(cleaned)) return false;
+      if (/\d/.test(cleaned)) return false;
+      // Accept Latin uppercase/mixed-case (including initials) or Indic script names
+      const latinOk = /^[A-Za-z][A-Za-z.\-']*(?:\s+[A-Za-z][A-Za-z.\-']*){0,4}$/.test(cleaned);
+      const indicOk = /^[\u0900-\u0DFF\s.\-']{3,60}$/u.test(cleaned);
+      return latinOk || indicOk;
+    };
+
+    const existingNameIdx = fields.findIndex((f) => f.fieldName === "FULL_NAME");
+    if (existingNameIdx !== -1) {
+      const existingVal = fields[existingNameIdx].fieldValue || "";
+      if (isPlausibleName(existingVal)) {
+        fields[existingNameIdx].fieldValue = cleanNameCandidate(existingVal);
+      } else {
+        fields.splice(existingNameIdx, 1);
+      }
+    }
+
+    if (!fields.some((f) => f.fieldName === "FULL_NAME")) {
       let nameCandidate: string | null = null;
-      const dobLineIdx = lines.findIndex((l) => /DOB|Date\s+of\s+Birth|Birth/i.test(l));
+      const dobLineIdx = lines.findIndex((l) => /DOB|Date\s+of\s+Birth|Year\s+of\s+Birth|जन्म|Birth/i.test(l));
       if (dobLineIdx > 0) {
-        const prevLine = lines[dobLineIdx - 1];
-        if (
-          !/Government|Authority|Enrolment|Address|Gali|VTC|District|State|PIN|Mobile|Aadhaar/i.test(prevLine) &&
-          /[a-zA-Z]{3,}/.test(prevLine)
-        ) {
-          nameCandidate = prevLine.replace(/^(SL|Sh\.|Sri|Shri|Smt\.|Mr\.|Mrs\.|Kumari|Ms\.)\s+/i, "").trim();
+        // Look up to 2 lines above DOB line (handles multilingual stacked name lines)
+        for (let offset = 1; offset <= 2 && dobLineIdx - offset >= 0; offset++) {
+          const prevLine = lines[dobLineIdx - offset];
+          if (isPlausibleName(prevLine)) {
+            nameCandidate = cleanNameCandidate(prevLine);
+            break;
+          }
         }
       }
       if (!nameCandidate) {
         for (const l of lines) {
-          if (/Government|Authority|Enrolment|Address|Gali|VTC|District|State|PIN|Mobile|Aadhaar|Unique|India/i.test(l)) continue;
-          const cleaned = l.replace(/^(SL|Sh\.|Sri|Shri|Smt\.|Mr\.|Mrs\.|Kumari|Ms\.)\s+/i, "").trim();
-          if (/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}$/.test(cleaned)) {
-            nameCandidate = cleaned;
-            break;
+          if (isPlausibleName(l)) {
+            const cleaned = cleanNameCandidate(l);
+            // Prefer multi-word names when scanning without DOB anchor
+            if (cleaned.includes(" ")) {
+              nameCandidate = cleaned;
+              break;
+            }
           }
         }
       }
@@ -199,6 +208,8 @@ function enrichOcrFields(
           confidence: conf,
           boundingBox: zeroBBox,
           source: "ocr",
+          validationStatus: "UNVALIDATED",
+          validationReason: "Extracted from visual zone; verify against physical card.",
         });
       }
     }
@@ -208,10 +219,10 @@ function enrichOcrFields(
     if (!existingDob?.fieldValue) {
       let parsedDob: string | null = null;
       const dobLine = lines.find((l) => /DOB|Date\s+of\s+Birth|Birth/i.test(l));
-      if (dobLine) parsedDob = parseDate(dobLine);
+      if (dobLine) parsedDob = parseDate(dobLine, "DATE_OF_BIRTH");
       if (!parsedDob) {
         for (const l of lines) {
-          parsedDob = parseDate(l);
+          parsedDob = parseDate(l, "DATE_OF_BIRTH");
           if (parsedDob) break;
         }
       }
@@ -556,70 +567,96 @@ export async function runOcr(
     }
   }
 
-  // 2. Fallback: Browser Tesseract OCR
+  // 2. Fallback: Browser Tesseract OCR (English primary + adaptive Indic script retry when needed)
   let overallConfidence = 0;
   let rawText = "";
   let orientedCanvas = canvas;
   let orientationApplied = 0;
+  let languagesUsed: string[] = ["eng"];
+  let fallbackReason = shouldProbeLocalOcrService()
+    ? "Preferred OCR service unavailable; fell back to browser Tesseract.js."
+    : "Production browser mode uses client-side Tesseract.js (no external OCR service configured).";
 
   let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
   try {
     worker = await createWorker("eng");
 
-    // If image is portrait (W < H), a standard ID card is rotated sideways:
-    if (canvas.width < canvas.height) {
-      // Rotate 270° CW to convert 90° CCW portrait image into landscape
-      const cand270 = rotateCanvas(canvas, 270);
-      const ret270 = await worker.recognize(cand270.toDataURL("image/png"));
-      const text270 = ret270.data.text || "";
-      const conf270 = (ret270.data.confidence || 0) / 100;
+    // Always evaluate upright 0° first (handles portrait Aadhaar e-letters & vertical documents!)
+    // Only test alternative rotations (270°, 90°, 180°) when upright OCR confidence or readability is weak.
+    const ret0 = await worker.recognize(canvas.toDataURL("image/png"));
+    let bestCanvas = canvas;
+    let bestText = ret0.data.text || "";
+    let bestConf = (ret0.data.confidence || 0) / 100;
+    let bestAngle = 0;
+    let bestScore = scoreOrientationCandidate(bestText, bestConf);
 
-      let bestCanvas = cand270;
-      let bestText = text270;
-      let bestConf = conf270;
-      let bestAngle = 270;
+    const needsRotationSearch =
+      bestText.trim().length < 25 ||
+      bestConf < 0.68 ||
+      /peojumoq|UoIRIdUID|uoIRIdUID/i.test(bestText);
 
-      // If 270° produced low text length or low confidence, also evaluate 90° CW
-      if (text270.trim().length < 15 || conf270 < 0.40) {
-        const cand90 = rotateCanvas(canvas, 90);
-        const ret90 = await worker.recognize(cand90.toDataURL("image/png"));
-        const text90 = ret90.data.text || "";
-        const conf90 = (ret90.data.confidence || 0) / 100;
-        if (text90.trim().length > bestText.trim().length || conf90 > bestConf) {
-          bestCanvas = cand90;
-          bestText = text90;
-          bestConf = conf90;
-          bestAngle = 90;
+    if (needsRotationSearch) {
+      const candidateAngles = canvas.width < canvas.height ? [270, 90, 180] : [180, 90, 270];
+      for (const angle of candidateAngles) {
+        const candCanvas = rotateCanvas(canvas, angle as 90 | 180 | 270);
+        const candRet = await worker.recognize(candCanvas.toDataURL("image/png"));
+        const candText = candRet.data.text || "";
+        const candConf = (candRet.data.confidence || 0) / 100;
+        const candScore = scoreOrientationCandidate(candText, candConf);
+
+        if (candScore > bestScore + 3) {
+          bestCanvas = candCanvas;
+          bestText = candText;
+          bestConf = candConf;
+          bestAngle = angle;
+          bestScore = candScore;
+        }
+
+        // Short-circuit if we found a clearly upright, high-confidence read
+        if (candConf >= 0.78 && candText.trim().length >= 60 && candScore >= 110) {
+          break;
         }
       }
+    }
 
-      orientedCanvas = bestCanvas;
-      rawText = bestText;
-      overallConfidence = bestConf;
-      orientationApplied = bestAngle;
-    } else {
-      const ret = await worker.recognize(canvas.toDataURL("image/png"));
-      rawText = ret.data.text || "";
-      overallConfidence = (ret.data.confidence || 0) / 100;
+    orientedCanvas = bestCanvas;
+    rawText = bestText;
+    overallConfidence = bestConf;
+    orientationApplied = bestAngle;
 
-      // If 0 lines or very low confidence on landscape card, test 180° upside-down
-      if (rawText.trim().length < 12 && (context?.documentTypeHint === "id" || context?.documentTypeHint === "aadhaar")) {
-        const cand180 = rotateCanvas(canvas, 180);
-        const ret180 = await worker.recognize(cand180.toDataURL("image/png"));
-        const text180 = ret180.data.text || "";
-        const conf180 = (ret180.data.confidence || 0) / 100;
-        if (text180.trim().length > rawText.trim().length) {
-          orientedCanvas = cand180;
-          rawText = text180;
-          overallConfidence = conf180;
-          orientationApplied = 180;
+    // Targeted multilingual retry ONLY if English OCR confidence is weak and document hints Indic/Aadhaar
+    const detectedScripts = detectIndicScripts(rawText);
+    const looksLikeIndianDoc =
+      context?.documentTypeHint === "aadhaar" ||
+      /India|UIDAI|Aadhaar|Government|Enrolment|VID/i.test(rawText) ||
+      detectedScripts.length > 0;
+    if (looksLikeIndianDoc && overallConfidence < 0.65) {
+      const targetLang = detectedScripts.length > 0
+        ? `eng+${detectedScripts.slice(0, 1).join("+")}`
+        : "eng+hin";
+      try {
+        await worker.terminate();
+        worker = await createWorker(targetLang);
+        const multiRet = await worker.recognize(orientedCanvas.toDataURL("image/png"));
+        const multiText = multiRet.data.text || "";
+        const multiConf = (multiRet.data.confidence || 0) / 100;
+        const multiScore = scoreOrientationCandidate(multiText, multiConf);
+        languagesUsed = targetLang.split("+");
+        if (multiScore > bestScore) {
+          rawText = multiText;
+          overallConfidence = multiConf;
         }
+      } catch {
+        // Secondary language model unavailable; retain honest English-only result
+        languagesUsed = ["eng"];
+        fallbackReason = `${fallbackReason} Secondary language model (${targetLang}) could not be loaded; English-only OCR used.`;
       }
     }
   } catch (err) {
     console.warn("[TrustGate OCR] Tesseract fallback error or timeout:", err);
     rawText = "";
     overallConfidence = 0;
+    fallbackReason = "Browser Tesseract.js OCR failed to initialize or execute.";
   } finally {
     if (worker) {
       try {
@@ -636,12 +673,14 @@ export async function runOcr(
   if (lines.length === 0) {
     const executionMs = performance.now() - start;
     return {
-      provider: "tesseract.js",
+      provider: `tesseract.js (${languagesUsed.join("+")})`,
       rawText: "",
       overallConfidence: 0,
       fields: [],
       executionMs,
       orientationApplied,
+      languagesUsed,
+      fallbackReason,
       orientedCanvas,
     };
   }
@@ -681,10 +720,10 @@ export async function runOcr(
   // 2. Date of Birth
   let dob: string | null = null;
   const dobLine = lines.find((l) => /Date\s+of\s+Birth|DOB|Birth/i.test(l));
-  if (dobLine) dob = parseDate(dobLine);
+  if (dobLine) dob = parseDate(dobLine, "DATE_OF_BIRTH");
   if (!dob) {
     for (const l of lines) {
-      const d = parseDate(l);
+      const d = parseDate(l, "DATE_OF_BIRTH");
       if (d) { dob = d; break; }
     }
   }
@@ -722,7 +761,7 @@ export async function runOcr(
   // 4. Expiry Date
   let expiry: string | null = null;
   const expLine = lines.find((l) => /Expir|Valid\s+Until/i.test(l));
-  if (expLine) expiry = parseDate(expLine);
+  if (expLine) expiry = parseDate(expLine, "EXPIRY_DATE");
 
   // 5. Nationality
   let nationality: string | null = null;
@@ -764,7 +803,7 @@ export async function runOcr(
   // 7. Issue Date
   let issueDate: string | null = null;
   const issueLine = lines.find((l) => /Date\s+of\s+Issue|Issued/i.test(l));
-  if (issueLine) issueDate = parseDate(issueLine);
+  if (issueLine) issueDate = parseDate(issueLine, "ISSUE_DATE");
 
   // 8. Issuing Authority
   let issuingAuth: string | null = null;
@@ -805,12 +844,14 @@ export async function runOcr(
   const enrichedFields = enrichOcrFields(fields, rawText, overallConfidence);
   const executionMs = performance.now() - start;
   return {
-    provider: "tesseract.js",
+    provider: `tesseract.js (${languagesUsed.join("+")})`,
     rawText,
     overallConfidence,
     fields: enrichedFields,
     executionMs,
     orientationApplied,
+    languagesUsed,
+    fallbackReason,
     orientedCanvas,
   };
 }

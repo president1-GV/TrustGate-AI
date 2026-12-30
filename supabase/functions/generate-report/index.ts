@@ -147,7 +147,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const [docsRes, valRes, riskRes, findingsRes, auditsRes] = await Promise.all([
-      supabaseAdmin.from("documents").select("*").eq("case_id", caseId),
+      supabaseAdmin.from("documents").select("*").eq("case_id", caseId).order("created_at", { ascending: false }),
       supabaseAdmin.from("validation_results").select("*").eq("case_id", caseId),
       supabaseAdmin.from("risk_scores").select("*").eq("case_id", caseId).order("created_at", { ascending: false }).limit(1),
       supabaseAdmin.from("findings").select("*").eq("case_id", caseId),
@@ -159,10 +159,10 @@ Deno.serve(async (req: Request) => {
     const riskScore = riskRes.data?.[0] ?? null;
 
     const [ocrRes, mrzRes, tampRes, faceRes, factorsRes] = await Promise.all([
-      docIds.length ? supabaseAdmin.from("ocr_results").select("*").in("document_id", docIds) : Promise.resolve({ data: [] }),
-      docIds.length ? supabaseAdmin.from("mrz_results").select("*").in("document_id", docIds) : Promise.resolve({ data: [] }),
-      docIds.length ? supabaseAdmin.from("tampering_results").select("*").in("document_id", docIds) : Promise.resolve({ data: [] }),
-      docIds.length ? supabaseAdmin.from("face_results").select("*").in("document_id", docIds) : Promise.resolve({ data: [] }),
+      docIds.length ? supabaseAdmin.from("ocr_results").select("*").in("document_id", docIds).order("created_at", { ascending: false }) : Promise.resolve({ data: [] }),
+      docIds.length ? supabaseAdmin.from("mrz_results").select("*").in("document_id", docIds).order("created_at", { ascending: false }) : Promise.resolve({ data: [] }),
+      docIds.length ? supabaseAdmin.from("tampering_results").select("*").in("document_id", docIds).order("created_at", { ascending: false }) : Promise.resolve({ data: [] }),
+      docIds.length ? supabaseAdmin.from("face_results").select("*").in("document_id", docIds).order("created_at", { ascending: false }) : Promise.resolve({ data: [] }),
       riskScore?.id ? supabaseAdmin.from("risk_factors").select("*").eq("risk_score_id", riskScore.id) : Promise.resolve({ data: [] }),
     ]);
 
@@ -187,23 +187,26 @@ Deno.serve(async (req: Request) => {
       };
     });
 
+    const riskFactors = factorsRes.data ?? [];
     const now = new Date().toISOString();
     const payload = {
-      version: "2.5.0",
+      version: "2.6.0",
       case_id: caseId,
       case_code: caseRow.case_code,
+      processing_run_id: docs[0]?.processing_run_id ?? null,
       generated_at: now,
       generated_by: caller.id,
+      incomplete_evidence: !riskScore || riskFactors.length === 0,
       sections: {
         overview: caseRow,
         documents: enrichedDocs,
-        risk: riskScore ? { ...riskScore, factors: factorsRes.data ?? [] } : null,
+        risk: riskScore ? { ...riskScore, factors: riskFactors } : null,
         findings: findingsRes.data ?? [],
         validations: valRes.data ?? [],
         audits: auditsRes.data ?? [],
       },
       disclaimer:
-        "AI-generated screening assistance. Final determination remains with authorized personnel.",
+        "AI-generated screening assistance. A composite risk score is an operational triage index, not a calibrated probability of fraud or authenticity. File ingestion SHA-256 hashes prove byte integrity only. Final determination remains with authorized personnel.",
     };
 
     const primaryDoc = docs[0];

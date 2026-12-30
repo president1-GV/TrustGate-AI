@@ -48,6 +48,7 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Separator } from "@/components/ui/Separator";
+import { validateDocumentDate } from "@/lib/dateValidation";
 import { Progress } from "@/components/ui/Progress";
 import {
   Tabs,
@@ -744,11 +745,26 @@ export function CaseDetailPage() {
         (row?.country_code && row.country_code !== "NIG" ? row.country_code : null) ??
         (isPassport && (rawOcrUpper.includes("UNITED STATES") || mrzLines.some((l) => typeof l === "string" && l.includes("USA"))) ? "USA" : "—");
 
-  // Authoritative Date of Birth
-  const effectiveDob = fieldByName(ocrFields, "DATE_OF_BIRTH") ?? doc?.mrz?.date_of_birth ?? "—";
+  // Authoritative Date of Birth (strict calendar & plausibility validation)
+  const rawDobCandidate = fieldByName(ocrFields, "DATE_OF_BIRTH") ?? doc?.mrz?.date_of_birth ?? null;
+  const dobValidation = validateDocumentDate(rawDobCandidate, "DATE_OF_BIRTH");
+  const effectiveDob = dobValidation.displayValue;
 
-  // Authoritative Expiry Date
-  const effectiveExpiry = fieldByName(ocrFields, "EXPIRY_DATE") ?? doc?.mrz?.expiry_date ?? "—";
+  // Authoritative Expiry Date (strict calendar & plausibility validation)
+  const rawExpiryCandidate = fieldByName(ocrFields, "EXPIRY_DATE") ?? doc?.mrz?.expiry_date ?? null;
+  const expiryValidation = validateDocumentDate(rawExpiryCandidate, "EXPIRY_DATE");
+  const effectiveExpiry = expiryValidation.displayValue;
+
+  const ocrConfidencePct =
+    doc?.ocr?.overall_confidence != null && Number.isFinite(Number(doc.ocr.overall_confidence))
+      ? Number(doc.ocr.overall_confidence) > 1
+        ? Math.round(Number(doc.ocr.overall_confidence))
+        : Math.round(Number(doc.ocr.overall_confidence) * 100)
+      : null;
+
+  const riskIncomplete = Boolean(
+    risk?.incompleteEvidence || risk?.isFallback || !risk?.factors || risk.factors.length === 0
+  );
 
   // Authoritative Sex
   const effectiveSex = fieldByName(ocrFields, "SEX") ?? doc?.mrz?.sex ?? "—";
@@ -913,17 +929,25 @@ export function CaseDetailPage() {
             icon={<AlertTriangle className="h-4 w-4" />}
           />
           <StatCard
-            label="Officer Conf"
-            value={
-              row.risk_score != null
-                ? `${Math.min(100, Math.max(0, 100 - Math.abs((row.risk_score ?? 0) - 50)))}%`
-                : "—"
-            }
-            hint={row.review_status ?? ""}
+            label="OCR Conf"
+            value={ocrConfidencePct != null ? `${ocrConfidencePct}%` : "Unavailable"}
+            hint={doc?.ocr?.provider ?? "No OCR"}
             icon={<Eye className="h-4 w-4" />}
           />
         </div>
       </div>
+
+      {(data?.retrievalWarnings?.length ?? 0) > 0 && (
+        <Alert variant="default" className="border-amber-500/40 bg-amber-500/10 no-print print:hidden">
+          <AlertTitle className="text-amber-400 flex items-center gap-2 text-xs">
+            <AlertTriangle className="h-4 w-4" />
+            Partial Evidence Retrieval Warning
+          </AlertTitle>
+          <AlertDescription className="text-xs text-slate-300">
+            {data?.retrievalWarnings?.join(" · ")}
+          </AlertDescription>
+        </Alert>
+      )}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as TabId)}>
         <div className="overflow-x-auto -mx-2 px-2 no-print print:hidden">
@@ -956,7 +980,14 @@ export function CaseDetailPage() {
                     {effectiveFullName}
                   </Field>
                   <Field label="Date of Birth">
-                    {effectiveDob}
+                    <span className="inline-flex items-center gap-1.5 flex-wrap">
+                      <span>{effectiveDob}</span>
+                      {dobValidation.status === "INVALID" && (
+                        <Badge className="text-[9px] bg-amber-500/15 text-amber-400 border-amber-500/30">
+                          REVIEW REQUIRED
+                        </Badge>
+                      )}
+                    </span>
                   </Field>
                   <Field label="Nationality">
                     {effectiveNationality}
@@ -1793,6 +1824,17 @@ export function CaseDetailPage() {
                     <div className="text-[11px] uppercase tracking-wide text-slate-500 mb-2">
                       Risk Factor Contributions ({(risk.factors ?? []).length})
                     </div>
+                    {riskIncomplete && (
+                      <Alert variant="default" className="mb-3 border-amber-500/40 bg-amber-500/10">
+                        <AlertTitle className="text-amber-400 flex items-center gap-2 text-xs">
+                          <AlertTriangle className="h-4 w-4" />
+                          Risk score available — supporting evidence incomplete
+                        </AlertTitle>
+                        <AlertDescription className="text-xs text-slate-300">
+                          Original risk factors or engine record were unavailable for this assessment. Manual human review is required before clearance.
+                        </AlertDescription>
+                      </Alert>
+                    )}
                     <div className="grid gap-2">
                       {(risk.factors ?? []).length === 0 ? (
                         <p className="text-xs text-slate-500 italic p-2">No contributing risk factors detected.</p>
@@ -2197,9 +2239,10 @@ export function CaseDetailPage() {
                     </div>
                     <p className="text-xs text-slate-300 print:text-slate-700 max-w-2xl leading-relaxed">
                       {risk?.recommended_action ??
-                        (row.risk_score && row.risk_score > 60
-                          ? "Mandatory secondary biometric inspection, physical security thread verification, and supervisor sign-off."
-                          : "Primary inspection verified. Document and biometric signatures pass autonomous baseline cross-checks.")}
+                        "Manual review required — automated screening recommendation is unavailable."}
+                    </p>
+                    <p className="text-[11px] text-slate-400 print:text-slate-600 max-w-2xl">
+                      Note: The composite risk score is an operational triage index, not a calibrated probability of fraud or model accuracy.
                     </p>
                   </div>
                   <div className="text-right font-mono">
@@ -2224,10 +2267,10 @@ export function CaseDetailPage() {
                   countryCode={effectiveNationality !== "—" ? effectiveNationality : (doc?.country_code ?? row.country_code)}
                   fullName={effectiveFullName !== "—" ? effectiveFullName : undefined}
                   documentNumber={effectiveDocNum !== "—" ? effectiveDocNum : undefined}
-                  dateOfBirth={effectiveDob !== "—" ? effectiveDob : undefined}
+                  dateOfBirth={dobValidation.status === "VALID" ? dobValidation.normalizedValue ?? undefined : undefined}
                   sex={effectiveSex !== "—" ? effectiveSex : undefined}
                   nationality={effectiveNationality !== "—" ? effectiveNationality : undefined}
-                  expiryDate={effectiveExpiry !== "—" ? effectiveExpiry : undefined}
+                  expiryDate={expiryValidation.status === "VALID" ? expiryValidation.normalizedValue ?? undefined : undefined}
                   rawMrzLines={mrzLines}
                   source={docProvenance?.source === "LIVE_CAMERA" ? "LIVE_CAMERA" : "SCREEN_UPLOAD"}
                 />
@@ -2247,9 +2290,19 @@ export function CaseDetailPage() {
                     </div>
                     <div className="p-2.5 rounded-lg border border-ink-border bg-ink-card/60 print:bg-slate-50 print:border-slate-300">
                       <div className="text-[10px] uppercase font-bold text-slate-500 print:text-slate-600">Date of Birth</div>
-                      <div className="font-mono text-slate-200 print:text-slate-900 mt-0.5">
-                        {effectiveDob}
+                      <div className="font-mono text-slate-200 print:text-slate-900 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span>{effectiveDob}</span>
+                        {dobValidation.status === "INVALID" && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 print:text-amber-800 print:bg-amber-100 font-semibold">
+                            REVIEW REQUIRED
+                          </span>
+                        )}
                       </div>
+                      {dobValidation.status === "INVALID" && (
+                        <div className="text-[10px] text-amber-400/90 print:text-amber-800 mt-0.5">
+                          Invalid or ambiguous OCR date
+                        </div>
+                      )}
                     </div>
                     <div className="p-2.5 rounded-lg border border-ink-border bg-ink-card/60 print:bg-slate-50 print:border-slate-300">
                       <div className="text-[10px] uppercase font-bold text-slate-500 print:text-slate-600">Nationality / Country</div>
@@ -2300,9 +2353,16 @@ export function CaseDetailPage() {
                     {/* OCR */}
                     <div className="p-3 rounded-lg border border-ink-border bg-ink-card/60 print:bg-slate-50 print:border-slate-300 space-y-1">
                       <div className="font-bold text-slate-200 print:text-slate-900">OCR Engine</div>
-                      <div className="text-[11px] text-slate-400 print:text-slate-600">{doc?.ocr?.provider ?? "PaddleOCR v2.9"}</div>
-                      <div className="text-xs font-semibold text-emerald-400 print:text-emerald-700">
-                        {doc?.ocr?.overall_confidence != null ? pct(Number(doc.ocr.overall_confidence) * 100) : "98.4%"} Conf
+                      <div className="text-[11px] text-slate-400 print:text-slate-600">{doc?.ocr?.provider ?? "Unavailable"}</div>
+                      <div className={cn(
+                        "text-xs font-semibold",
+                        ocrConfidencePct == null
+                          ? "text-slate-400 print:text-slate-600"
+                          : ocrConfidencePct >= 70
+                          ? "text-emerald-400 print:text-emerald-700"
+                          : "text-amber-400 print:text-amber-700"
+                      )}>
+                        {ocrConfidencePct != null ? `${ocrConfidencePct}% Conf` : "Unavailable"}
                       </div>
                     </div>
                     {/* MRZ */}
@@ -2334,16 +2394,42 @@ export function CaseDetailPage() {
                     <div className="p-3 rounded-lg border border-ink-border bg-ink-card/60 print:bg-slate-50 print:border-slate-300 space-y-1">
                       <div className="font-bold text-slate-200 print:text-slate-900">Neural Tampering ELA</div>
                       <div className="text-[11px] text-slate-400 print:text-slate-600">{doc?.tampering?.regions?.length ?? 0} Anomaly Regions</div>
-                      <div className={cn("text-xs font-semibold", (doc?.tampering?.probability ?? 0) > 40 ? "text-rose-400 print:text-rose-700" : "text-emerald-400 print:text-emerald-700")}>
-                        {doc?.tampering?.probability != null ? `${doc.tampering.probability}% Risk` : "0% (Clean)"}
+                      <div className={cn(
+                        "text-xs font-semibold",
+                        doc?.tampering?.probability == null
+                          ? "text-slate-400 print:text-slate-600"
+                          : doc.tampering.probability > 40
+                          ? "text-rose-400 print:text-rose-700"
+                          : "text-emerald-400 print:text-emerald-700"
+                      )}>
+                        {doc?.tampering?.probability != null ? `${doc.tampering.probability}% Risk` : "Not evaluated"}
                       </div>
                     </div>
                     {/* Face */}
                     <div className="p-3 rounded-lg border border-ink-border bg-ink-card/60 print:bg-slate-50 print:border-slate-300 space-y-1">
                       <div className="font-bold text-slate-200 print:text-slate-900">Face Biometrics</div>
-                      <div className="text-[11px] text-slate-400 print:text-slate-600">Detected: {doc?.face?.detected ? "YES" : "NO"}</div>
-                      <div className="text-xs font-semibold text-emerald-400 print:text-emerald-700">
-                        {normalizedFaceSimilarity != null ? `${Math.round(normalizedFaceSimilarity * 100)}% Cosine Match` : "Verified"}
+                      <div className="text-[11px] text-slate-400 print:text-slate-600">
+                        Detected: {doc?.face ? (doc.face.detected ? "YES" : "NO") : "UNAVAILABLE"}
+                      </div>
+                      <div className={cn(
+                        "text-xs font-semibold",
+                        !doc?.face
+                          ? "text-slate-400 print:text-slate-600"
+                          : !doc.face.detected
+                          ? "text-amber-400 print:text-amber-700"
+                          : normalizedFaceSimilarity != null
+                          ? Math.round(normalizedFaceSimilarity * 100) >= 75
+                            ? "text-emerald-400 print:text-emerald-700"
+                            : "text-rose-400 print:text-rose-700"
+                          : "text-slate-300 print:text-slate-700"
+                      )}>
+                        {!doc?.face
+                          ? "Unavailable"
+                          : !doc.face.detected
+                          ? "No face detected"
+                          : normalizedFaceSimilarity != null
+                          ? `${Math.round(normalizedFaceSimilarity * 100)}% Match`
+                          : "Unavailable (no live ref)"}
                       </div>
                     </div>
                   </div>
