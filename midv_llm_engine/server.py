@@ -475,7 +475,18 @@ def process_deepfake(req: DeepfakeRequest):
 
 def start_server(port: int = PORT):
     """Entrypoint function called by run_midv_service.py."""
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    host = os.getenv("AI_SERVICE_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    env_mode = os.getenv("TRUSTGATE_ENV", "development").strip().lower()
+    if host not in ("127.0.0.1", "localhost") and env_mode != "production":
+        logger.warning(
+            "Binding AI service to non-localhost host '%s' without TRUSTGATE_ENV=production.",
+            host,
+        )
+    if env_mode == "production" and not os.getenv("TRUSTGATE_AI_API_KEY", "").strip():
+        logger.warning(
+            "TRUSTGATE_AI_API_KEY is unset in production mode; /model/train will stay disabled (HTTP 403)."
+        )
+    uvicorn.run(app, host=host, port=port)
 
 if __name__ == "__main__":
     start_server()
