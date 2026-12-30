@@ -173,10 +173,15 @@ export function ExtractionPanel({
               <Badge variant="default" className="text-[10px] font-mono bg-signal-blue/20 text-signal-cyan">
                 {multiPass?.passes?.length || 3} PASSES EXECUTED
               </Badge>
-              {fieldConflicts.length === 0 ? (
-                <Badge variant="default" className="text-[10px] font-mono bg-emerald-500/15 text-emerald-400">
+              {ocr.fields.length === 0 ? (
+                <Badge variant="default" className="text-[10px] font-mono bg-amber-500/15 text-amber-400">
+                  <AlertTriangle className="h-3 w-3 mr-1" />
+                  INSUFFICIENT EVIDENCE
+                </Badge>
+              ) : fieldConflicts.length === 0 ? (
+                <Badge variant="default" className="text-[10px] font-mono bg-sky-500/15 text-sky-400">
                   <CheckCircle2 className="h-3 w-3 mr-1" />
-                  NO CONFLICTS
+                  NO CROSS-PASS CONFLICT
                 </Badge>
               ) : (
                 <Badge variant="default" className="text-[10px] font-mono bg-amber-500/15 text-amber-400">
@@ -226,6 +231,8 @@ export function ExtractionPanel({
                   <tbody className="divide-y divide-slate-800/60">
                     {ocr.fields.map((f, i) => {
                       const conflict = fieldConflicts.find((c) => c.field === f.fieldName);
+                      const isLowConf = f.confidence < 0.6;
+                      const isReviewRequired = f.validationStatus === "REVIEW_REQUIRED" || f.validationStatus === "FAIL";
                       return (
                         <tr key={i} className="hover:bg-slate-900/40">
                           <td className="py-2.5 px-3 font-bold text-slate-300">{f.fieldName}</td>
@@ -248,10 +255,22 @@ export function ExtractionPanel({
                                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                                 <span className="text-[10px] truncate">{conflict.reason}</span>
                               </div>
+                            ) : isReviewRequired ? (
+                              <div className="flex items-center gap-1.5 text-rose-400">
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                <span className="text-[10px]">Review Required</span>
+                              </div>
+                            ) : isLowConf ? (
+                              <div className="flex items-center gap-1.5 text-amber-400">
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                <span className="text-[10px]">Low Confidence — Review</span>
+                              </div>
                             ) : (
-                              <div className="flex items-center gap-1.5 text-emerald-400">
+                              <div className="flex items-center gap-1.5 text-sky-400">
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span className="text-[10px]">Verified Match</span>
+                                <span className="text-[10px]">
+                                  {f.validationStatus === "PASS" ? "Format Valid (Unverified ID)" : "Extracted"}
+                                </span>
                               </div>
                             )}
                           </td>

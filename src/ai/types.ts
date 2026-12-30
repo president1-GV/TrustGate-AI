@@ -54,7 +54,8 @@ export interface OcrField {
   confidence: number;
   boundingBox?: BBox;
   source: "ocr";
-  validationStatus?: "UNVALIDATED" | "PASS" | "WARNING" | "FAIL";
+  validationStatus?: "UNVALIDATED" | "PASS" | "WARNING" | "FAIL" | "NOT_APPLICABLE" | "REVIEW_REQUIRED";
+  validationReason?: string;
 }
 
 export interface OcrResult {
@@ -65,6 +66,8 @@ export interface OcrResult {
   executionMs?: number;
   orientationApplied?: number;
   scriptDetected?: string;
+  languagesUsed?: string[];
+  fallbackReason?: string;
   orientedCanvas?: HTMLCanvasElement;
 }
 

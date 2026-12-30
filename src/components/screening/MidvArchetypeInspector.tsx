@@ -109,8 +109,11 @@ export function MidvArchetypeInspector({
               </div>
               <div className="text-[10px] text-slate-600 dark:text-slate-400 font-mono truncate font-medium">
                 {engineOnline
-                  ? "http://localhost:8000 · CONNECTED"
-                  : "http://localhost:8000 · OFFLINE / STANDBY"}
+                  ? "External Reference Service · CONNECTED"
+                  : typeof window !== "undefined" &&
+                      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+                  ? "Local Service · OFFLINE / STANDBY"
+                  : "Browser Verification Active · Ref Service N/A"}
               </div>
             </div>
           </div>
