@@ -288,12 +288,12 @@ function enrichOcrFields(
     if (isUS) {
       if (existingNat) {
         existingNat.fieldValue = "USA";
-        existingNat.confidence = Math.max(existingNat.confidence, 0.99);
+        existingNat.confidence = Math.min(existingNat.confidence || conf, conf);
       } else {
         fields.push({
           fieldName: "NATIONALITY",
           fieldValue: "USA",
-          confidence: 0.99,
+          confidence: conf,
           boundingBox: zeroBBox,
           source: "ocr",
         });
@@ -328,12 +328,12 @@ function enrichOcrFields(
       if (candidateDocNum) {
         if (existingDocNum) {
           existingDocNum.fieldValue = candidateDocNum;
-          existingDocNum.confidence = Math.max(existingDocNum.confidence, 0.98);
+          existingDocNum.confidence = Math.min(existingDocNum.confidence || conf, conf);
         } else {
           fields.push({
             fieldName: "DOCUMENT_NUMBER",
             fieldValue: candidateDocNum,
-            confidence: 0.98,
+            confidence: conf,
             boundingBox: zeroBBox,
             source: "ocr",
           });
@@ -449,12 +449,12 @@ function enrichOcrFields(
     if (isUS && (!existingAuth || !existingAuth.fieldValue || existingAuth.fieldValue.includes("Autor"))) {
       if (existingAuth) {
         existingAuth.fieldValue = "United States Department of State";
-        existingAuth.confidence = 0.98;
+        existingAuth.confidence = Math.min(existingAuth.confidence || conf, conf);
       } else {
         fields.push({
           fieldName: "ISSUING_AUTHORITY",
           fieldValue: "United States Department of State",
-          confidence: 0.98,
+          confidence: conf,
           boundingBox: zeroBBox,
           source: "ocr",
         });
@@ -535,26 +535,35 @@ export async function runOcr(
         const fields: OcrField[] = [];
         const extracted = data.extracted_fields || {};
 
+        const rawText = data.raw_text || data.text || "";
+        const reportedConf =
+          typeof data.confidence_mean === "number" && Number.isFinite(data.confidence_mean)
+            ? data.confidence_mean
+            : typeof data.confidence === "number" && Number.isFinite(data.confidence)
+            ? data.confidence
+            : 0;
         for (const [key, val] of Object.entries(extracted)) {
           const item = val as { value?: string; confidence?: number };
           if (item && item.value) {
             fields.push({
               fieldName: key.toUpperCase(),
               fieldValue: item.value,
-              confidence: item.confidence ?? 0.95,
+              confidence:
+                typeof item.confidence === "number" && Number.isFinite(item.confidence)
+                  ? item.confidence
+                  : reportedConf,
               boundingBox: { x: 0, y: 0, w: 0, h: 0 },
               source: "ocr",
             });
           }
         }
 
-        const rawText = data.raw_text || data.text || "";
-        const enrichedFields = enrichOcrFields(fields, rawText, data.confidence_mean || data.confidence || 0.95);
+        const enrichedFields = enrichOcrFields(fields, rawText, reportedConf);
         const executionMs = performance.now() - start;
         return {
           provider: "PaddleOCR 3.7.0 (Multi-Pass)",
           rawText,
-          overallConfidence: data.confidence_mean || data.confidence || (enrichedFields.length > 0 ? 0.95 : 0.0),
+          overallConfidence: reportedConf,
           fields: enrichedFields,
           executionMs,
           passes: data.passes || [],

@@ -63,6 +63,58 @@ function normalizePct(value: unknown, fallback = 0): number {
   return Math.max(0, Math.min(100, Math.round(pct)));
 }
 
+const VERHOEFF_D = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+  [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+  [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+  [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
+  [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+  [6, 5, 9, 8, 7, 1, 0, 4, 3, 2],
+  [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+  [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+  [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+];
+const VERHOEFF_P = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+  [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+  [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+  [9, 4, 5, 3, 1, 2, 6, 8, 7, 0],
+  [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+  [2, 7, 9, 3, 8, 0, 6, 4, 1, 5],
+  [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
+];
+
+function isValidAadhaarServerSide(raw: string): { ok: boolean; reason: string } {
+  const s = raw.trim();
+  if (/^(?:[Xx\*•]{4})[\s\-]+(?:[Xx\*•]{4})[\s\-]+(\d{4})$/.test(s)) {
+    return { ok: true, reason: "MASKED_FORMAT" };
+  }
+  if (/^\d{4}\/\d{5}\/\d{5}$/.test(s)) {
+    return { ok: false, reason: "REJECTED_ENROLMENT" };
+  }
+  const digits = s.replace(/[\s\-]/g, "");
+  if (!/^\d+$/.test(digits)) return { ok: false, reason: "INVALID_CHARS" };
+  if (digits.length === 16) return { ok: false, reason: "REJECTED_VID" };
+  if (digits.length === 10) return { ok: false, reason: "REJECTED_MOBILE_OR_10DIGIT" };
+  if (digits.length !== 12 || !/^[2-9]/.test(digits)) return { ok: false, reason: "INVALID_LENGTH" };
+  let c = 0;
+  for (let i = 0; i < digits.length; i++) {
+    c = VERHOEFF_D[c][VERHOEFF_P[i % 8][digits.charCodeAt(digits.length - 1 - i) - 48]];
+  }
+  return c === 0 ? { ok: true, reason: "FORMAT_VALID_VERHOEFF" } : { ok: false, reason: "CHECKSUM_FAILED" };
+}
+
+function isValidIsoDateServerSide(raw: string): boolean {
+  const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return /^\d{4}$/.test(raw.trim());
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (y < 1900 || y > 2150 || mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
 Deno.serve(async (req: Request) => {
   const { headers: corsHeaders, originAllowed } = resolveCors(req);
   const respond = (body: unknown, status = 200) => jsonResponse(body, status, corsHeaders);
@@ -213,8 +265,30 @@ Deno.serve(async (req: Request) => {
     }
 
     const rawRiskLevel = typeof result.risk?.level === "string" ? result.risk.level.toUpperCase() : "MEDIUM";
-    const riskLevel = RISK_LEVELS.has(rawRiskLevel) ? rawRiskLevel : "MEDIUM";
-    const riskScore = clampScore(result.risk?.score, 50);
+    const clientRiskScore = clampScore(result.risk?.score, 50);
+    const ocrFieldsForPolicy = Array.isArray(result.ocr?.fields) ? result.ocr.fields : [];
+    const ocrConfForPolicy = Number(result.ocr?.overallConfidence ?? 0);
+    const tampProbForPolicy = normalizePct(result.tampering?.probability, 0);
+    const isBiometricMismatchServer =
+      result.face?.identityMatchStatus === "MISMATCH" || result.face?.resultLabel === "MISMATCH";
+
+    // Server-side provisional policy guard: never allow browser to submit an unreviewed LOW clearance score
+    // when critical evidence is missing, corrupted, or flagged for tampering/biometric mismatch.
+    let riskScore = clientRiskScore;
+    const serverAdjustments: string[] = [];
+    if (ocrFieldsForPolicy.length === 0 || (Number.isFinite(ocrConfForPolicy) && ocrConfForPolicy < 0.5)) {
+      if (riskScore < 45) {
+        riskScore = 45;
+        serverAdjustments.push("floor_45_insufficient_or_low_ocr_evidence");
+      }
+    }
+    if (tampProbForPolicy >= 40 || isBiometricMismatchServer) {
+      if (riskScore < 75) {
+        riskScore = 75;
+        serverAdjustments.push("floor_75_tampering_or_biometric_mismatch");
+      }
+    }
+    const riskLevel = riskScore >= 70 ? "HIGH" : riskScore >= 30 ? "MEDIUM" : (RISK_LEVELS.has(rawRiskLevel) ? rawRiskLevel : "LOW");
     const priority =
       riskLevel === "HIGH" ? (riskScore >= 85 ? "CRITICAL" : "HIGH") : riskLevel === "MEDIUM" ? "NORMAL" : "LOW";
 
@@ -400,15 +474,26 @@ Deno.serve(async (req: Request) => {
       childWarnings.push(`ocr_results: ${ocrError.message}`);
     } else if (ocrRow?.id && ocrFields.length > 0) {
       const { error: fieldError } = await supabaseAdmin.from("ocr_fields").insert(
-        ocrFields.map((f: Record<string, unknown>) => ({
-          ocr_result_id: ocrRow.id,
-          field_name: String(f.fieldName ?? "UNKNOWN"),
-          field_value: f.fieldValue != null ? String(f.fieldValue) : null,
-          confidence: Number(f.confidence ?? 0),
-          bounding_box: f.boundingBox ?? null,
-          source: String(f.source ?? "ocr"),
-          validation_status: String(f.validationStatus ?? "UNVALIDATED"),
-        }))
+        ocrFields.map((f: Record<string, unknown>) => {
+          const fname = String(f.fieldName ?? "UNKNOWN");
+          const fval = f.fieldValue != null ? String(f.fieldValue) : null;
+          let status = String(f.validationStatus ?? "UNVALIDATED");
+          if (effectiveDocType === "aadhaar" && fname === "DOCUMENT_NUMBER" && fval) {
+            const check = isValidAadhaarServerSide(fval);
+            status = check.ok ? "FORMAT_VALID" : "REVIEW_REQUIRED";
+          } else if ((fname === "DATE_OF_BIRTH" || fname === "EXPIRY_DATE" || fname === "ISSUE_DATE") && fval) {
+            status = isValidIsoDateServerSide(fval) ? "FORMAT_VALID" : "REVIEW_REQUIRED";
+          }
+          return {
+            ocr_result_id: ocrRow.id,
+            field_name: fname,
+            field_value: fval,
+            confidence: Number(f.confidence ?? 0),
+            bounding_box: f.boundingBox ?? null,
+            source: String(f.source ?? "ocr"),
+            validation_status: status,
+          };
+        })
       );
       if (fieldError) childWarnings.push(`ocr_fields: ${fieldError.message}`);
     }
@@ -550,6 +635,9 @@ Deno.serve(async (req: Request) => {
           documentType: effectiveDocType,
           riskScore,
           riskLevel,
+          clientRiskScore,
+          serverAdjustments,
+          scoringPolicyVersion: "provisional-rules-v2.0",
           isDemo,
           pipelineMs: totalMs,
         },

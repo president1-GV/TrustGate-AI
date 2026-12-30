@@ -37,6 +37,7 @@ ai/checkpoints/
 *.safetensors
 
 # Local datasets and biometric exports
+research/
 ai/datasets/kyc_uploaded/
 ai/datasets/kyc_huggingface/
 ai/datasets/merged/
