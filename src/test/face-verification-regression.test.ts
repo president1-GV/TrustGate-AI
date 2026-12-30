@@ -263,7 +263,7 @@ describe("TRUSTGATE AI BIOMETRIC FACE VERIFICATION & RISK FUSION SUITE (Cases Aâ
     expect(riskResult.score).toBeGreaterThanOrEqual(78);
     expect(riskResult.level).toBe("HIGH");
     expect(riskResult.score).not.toBe(39);
-    expect(riskResult.recommendedAction).toContain("Biometric mismatch detected");
+    expect(riskResult.recommendedAction).toMatch(/Biometric mismatch/i);
   });
 
   // CASE I: Rejection of Client-Supplied Match Percentage

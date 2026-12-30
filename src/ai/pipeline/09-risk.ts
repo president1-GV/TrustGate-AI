@@ -6,14 +6,32 @@ import type {
   MrzResult,
   OcrResult,
   RiskFactor,
+  RiskPolicyOverride,
   RiskResult,
   TamperingResult,
   ValidationResult,
 } from "../types";
+import { classifyAadhaarEvidence } from "../../lib/aadhaarValidation";
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
+
+// Provisional uncalibrated heuristic weights (sum = 1.39; normalized to 100% for reporting)
+const PROVISIONAL_WEIGHTS = {
+  imageQuality: 0.10,
+  docDetectConf: 0.12,
+  ocrConf: 0.14,
+  mrzValid: 0.20,
+  expiryValid: 0.15,
+  tamperingProb: 0.30,
+  faceQuality: 0.08,
+  faceSimilarity: 0.12,
+  identityScore: 0.18,
+} as const;
+
+// Provisional similarity threshold for luminance NCC proxy (not calibrated against a production neural face model)
+const PROVISIONAL_FACE_MISMATCH_THRESHOLD = 60;
 
 export async function computeRisk(input: {
   imageQuality: ImageQualityResult;
@@ -27,34 +45,9 @@ export async function computeRisk(input: {
 }): Promise<RiskResult> {
   const { imageQuality, docDetect, ocr, mrz, validation, tampering, face, identity } = input;
 
-  const weights = {
-    imageQuality: 0.10,
-    docDetectConf: 0.12,
-    ocrConf: 0.14,
-    mrzValid: 0.20,
-    expiryValid: 0.15,
-    tamperingProb: 0.30,
-    faceQuality: 0.08,
-    faceSimilarity: 0.12,
-    identityScore: 0.18,
-  };
-
-  const rawTextUpper = (ocr.rawText || "").toUpperCase();
-  const isAadhaar =
-    docDetect.documentType === "aadhaar" ||
-    rawTextUpper.includes("AADHAAR") ||
-    rawTextUpper.includes("AADHAR") ||
-    rawTextUpper.includes("ADHAAR") ||
-    rawTextUpper.includes("UNIQUE IDENTIFICATION") ||
-    rawTextUpper.includes("UIDAI") ||
-    rawTextUpper.includes("MERA AADHAAR") ||
-    rawTextUpper.includes("MERI PEHCHAN") ||
-    rawTextUpper.includes("आधार") ||
-    rawTextUpper.includes("भारत सरकार") ||
-    ocr.fields.some((f) => f.fieldName === "ISSUING_AUTHORITY" && f.fieldValue?.includes("UIDAI")) ||
-    (ocr.fields.some((f) => f.fieldName === "NATIONALITY" && f.fieldValue === "IND") &&
-      ocr.fields.some((f) => f.fieldName === "DOCUMENT_NUMBER" && /\d{4}/.test(f.fieldValue || "")));
-
+  // Require reliable multi-signal Aadhaar evidence (do NOT bypass MRZ from broad NATIONALITY="IND" + 4 digits)
+  const aadhaarEvidence = classifyAadhaarEvidence(ocr.rawText || "");
+  const isAadhaar = docDetect.documentType === "aadhaar" || aadhaarEvidence.isAadhaar;
   const isNonMrz = isAadhaar || mrz.applicability === "NOT_APPLICABLE";
 
   const mrzValid = isNonMrz
@@ -74,57 +67,118 @@ export async function computeRisk(input: {
         ? 0
         : 50;
 
-  const components: Record<string, number> = {
-    imageQuality: imageQuality.score,
-    docDetectConf: docDetect.confidence * 100,
-    ocrConf: ocr.overallConfidence * 100,
+  const components = {
+    imageQuality: clamp(imageQuality.score, 0, 100),
+    docDetectConf: clamp(docDetect.confidence * 100, 0, 100),
+    ocrConf: clamp(ocr.overallConfidence * 100, 0, 100),
     mrzValid,
     expiryValid,
-    tamperingProb: tampering.probability,
-    faceQuality: face.detected ? (face.quality ?? 0) : 0,
-    faceSimilarity: face.detected ? (face.similarity ?? 0) : 0,
-    identityScore: identity.score,
+    tamperingProb: clamp(tampering.probability, 0, 100),
+    faceQuality: face.detected ? clamp(face.quality ?? 0, 0, 100) : 0,
+    faceSimilarity: face.detected ? clamp(face.similarity ?? 0, 0, 100) : 0,
+    identityScore: clamp(identity.score, 0, 100),
   };
 
-  const factors: RiskFactor[] = [];
+  const w = PROVISIONAL_WEIGHTS;
+  const totalWeight =
+    w.imageQuality +
+    w.docDetectConf +
+    w.ocrConf +
+    w.mrzValid +
+    w.expiryValid +
+    w.tamperingProb +
+    w.faceQuality +
+    w.faceSimilarity +
+    w.identityScore;
 
-  const rawSum =
-    weights.imageQuality * (100 - components.imageQuality) +
-    weights.docDetectConf * (100 - components.docDetectConf) +
-    weights.ocrConf * (100 - components.ocrConf) +
-    weights.mrzValid * (100 - components.mrzValid) +
-    weights.expiryValid * (100 - components.expiryValid) +
-    weights.tamperingProb * components.tamperingProb +
-    weights.faceQuality * (100 - components.faceQuality) +
-    weights.faceSimilarity * (face.detected && face.similarity != null ? (100 - components.faceSimilarity) : (face.detected ? 20 : 50)) +
-    weights.identityScore * (100 - components.identityScore);
+  const faceSimRisk =
+    face.detected && face.similarity != null ? 100 - components.faceSimilarity : face.detected ? 20 : 50;
 
-  const totalWeights =
-    weights.imageQuality +
-    weights.docDetectConf +
-    weights.ocrConf +
-    weights.mrzValid +
-    weights.expiryValid +
-    weights.tamperingProb +
-    weights.faceQuality +
-    weights.faceSimilarity +
-    weights.identityScore;
+  const contrib = {
+    imageQuality: (w.imageQuality / totalWeight) * (100 - components.imageQuality),
+    docDetectConf: (w.docDetectConf / totalWeight) * (100 - components.docDetectConf),
+    ocrConf: (w.ocrConf / totalWeight) * (100 - components.ocrConf),
+    mrzValid: (w.mrzValid / totalWeight) * (100 - components.mrzValid),
+    expiryValid: (w.expiryValid / totalWeight) * (100 - components.expiryValid),
+    tamperingProb: (w.tamperingProb / totalWeight) * components.tamperingProb,
+    faceQuality: (w.faceQuality / totalWeight) * (100 - components.faceQuality),
+    faceSimilarity: (w.faceSimilarity / totalWeight) * faceSimRisk,
+    identityScore: (w.identityScore / totalWeight) * (100 - components.identityScore),
+  };
 
-  let rawScore = clamp(rawSum / totalWeights, 0, 100);
+  const baseWeightedScore = clamp(
+    contrib.imageQuality +
+      contrib.docDetectConf +
+      contrib.ocrConf +
+      contrib.mrzValid +
+      contrib.expiryValid +
+      contrib.tamperingProb +
+      contrib.faceQuality +
+      contrib.faceSimilarity +
+      contrib.identityScore,
+    0,
+    100
+  );
+
+  // Track evidence completeness separately from numerical risk score
+  const missingChecks: string[] = [];
+  let completedChecks = 0;
+  const totalChecks = 6;
+
+  if (imageQuality.score > 0) completedChecks++;
+  else missingChecks.push("image_quality");
+
+  if (docDetect.documentType !== "unknown" && docDetect.confidence >= 0.4) completedChecks++;
+  else missingChecks.push("document_classification");
+
+  if (ocr.fields.length > 0 && ocr.overallConfidence >= 0.5) completedChecks++;
+  else missingChecks.push("ocr_extraction");
+
+  if (isNonMrz || mrz.present) completedChecks++;
+  else missingChecks.push("mrz_check");
+
+  if (tampering.verdict !== "NOT_EVALUATED") completedChecks++;
+  else missingChecks.push("tampering_ela");
+
+  if (face.detected && face.similarity != null) completedChecks++;
+  else missingChecks.push(face.detected ? "live_face_comparison" : "portrait_detection");
+
+  // External authoritative verification (UIDAI / government DB) is always listed as unavailable in client pipeline
+  missingChecks.push("authorized_external_identity_registry");
+
+  const evidenceCompleteness = Math.round((completedChecks / totalChecks) * 100);
+
+  // Evaluate policy overrides explicitly (separate from weighted base score)
+  let rawScore = baseWeightedScore;
+  const policyOverrides: RiskPolicyOverride[] = [];
+  const applyOverride = (code: string, nextScore: number, reason: string) => {
+    const roundedPrev = Math.round(rawScore);
+    const roundedNext = Math.round(clamp(nextScore, 0, 100));
+    if (roundedNext !== roundedPrev) {
+      policyOverrides.push({ code, previousScore: roundedPrev, newScore: roundedNext, reason });
+    }
+    rawScore = nextScore;
+  };
 
   const isBiometricMismatch =
     face.identityMatchStatus === "MISMATCH" ||
     face.resultLabel === "MISMATCH" ||
-    (face.similarity != null && face.similarity < 60);
+    (face.similarity != null && face.similarity < PROVISIONAL_FACE_MISMATCH_THRESHOLD);
 
-  // If biometric mismatch is verified between live face and document portrait, enforce high risk
   if (isBiometricMismatch) {
-    rawScore = Math.max(rawScore, 78);
+    applyOverride(
+      "biometric_mismatch_floor",
+      Math.max(rawScore, 78),
+      `Provisional mismatch threshold (<${PROVISIONAL_FACE_MISMATCH_THRESHOLD}% similarity on luminance proxy) triggered escalation floor.`
+    );
   }
 
-  // If the document is classified as unknown, enforce high risk
   if ((docDetect.documentType === "unknown" && !isAadhaar) || (!isAadhaar && docDetect.confidence < 0.4)) {
-    rawScore = Math.max(rawScore, 88);
+    applyOverride(
+      "unknown_document_floor",
+      Math.max(rawScore, 88),
+      "Document could not be classified into a supported credential format with reliable confidence."
+    );
   }
 
   const insufficientExtraction =
@@ -132,114 +186,132 @@ export async function computeRisk(input: {
     ocr.fields.length === 0 ||
     (ocr.overallConfidence < 0.5 && ocr.fields.length <= 1);
 
-  // If credential has NO MRZ and NO face portrait on an MRZ-applicable doc with readable OCR, escalate to high risk
-  // Otherwise treat low-confidence / unextracted scans as INCONCLUSIVE manual review (not automatic fraud 90/100)
   const appliedMissingMrzFaceFloor = !mrz.present && !face.detected && !isNonMrz && !insufficientExtraction;
   if (appliedMissingMrzFaceFloor) {
-    rawScore = Math.max(rawScore, 90);
+    applyOverride(
+      "mrz_and_portrait_absent_floor",
+      Math.max(rawScore, 90),
+      "Neither MRZ nor facial portrait was detected on an MRZ-applicable credential despite readable OCR."
+    );
   }
 
-  // If critical validation issues occurred (and not merely inconclusive OCR evidence)
   if (validation.summaryCritical > 0 && validation.status !== "INSUFFICIENT_EVIDENCE") {
-    rawScore = Math.max(rawScore, 85);
+    applyOverride(
+      "critical_validation_floor",
+      Math.max(rawScore, 85),
+      `${validation.summaryCritical} critical validation rule failure(s) detected.`
+    );
   } else if (insufficientExtraction && !isBiometricMismatch) {
-    // Missing or degraded OCR evidence must not automatically declare a credential fraudulent
-    rawScore = Math.min(rawScore, 58);
+    if (rawScore > 58) {
+      applyOverride(
+        "insufficient_evidence_cap",
+        58,
+        "OCR yielded insufficient or low-confidence text; capped triage score to avoid asserting fraud from unreadable evidence. Manual review remains mandatory."
+      );
+    } else {
+      policyOverrides.push({
+        code: "insufficient_evidence_cap",
+        previousScore: Math.round(rawScore),
+        newScore: Math.round(rawScore),
+        reason:
+          "OCR yielded insufficient or low-confidence text; numeric score not escalated to fraud floor. Manual review remains mandatory.",
+      });
+    }
   }
 
-  factors.push({
-    code: "image_quality",
-    weight: weights.imageQuality * 100,
-    contribution: weights.imageQuality * (100 - components.imageQuality),
-    explanation: `Image quality score ${components.imageQuality.toFixed(0)}/100 — ${
-      components.imageQuality >= 70 ? "clear, suitable for downstream analysis" : "reduced fidelity may impact extraction accuracy"
-    }.`,
-  });
-
-  factors.push({
-    code: "doc_detect",
-    weight: weights.docDetectConf * 100,
-    contribution: weights.docDetectConf * (100 - components.docDetectConf),
-    explanation: docDetect.documentType === "unknown" && !isAadhaar
-      ? `Document classifier failed to identify standard credential format (${components.docDetectConf.toFixed(0)}% confidence).`
-      : `Document classifier confidence ${components.docDetectConf.toFixed(0)}% — type="${isAadhaar ? "aadhaar" : docDetect.documentType}".`,
-  });
-
-  factors.push({
-    code: "ocr_confidence",
-    weight: weights.ocrConf * 100,
-    contribution: weights.ocrConf * (100 - components.ocrConf),
-    explanation: ocr.fields.length > 0
-      ? `OCR confidence ${components.ocrConf.toFixed(0)}% — ${ocr.fields.length} field(s) extracted.`
-      : "No visual text fields identified by OCR engine.",
-  });
-
-  factors.push({
-    code: "mrz_validity",
-    weight: weights.mrzValid * 100,
-    contribution: weights.mrzValid * (100 - components.mrzValid),
-    explanation: isNonMrz
-      ? "Republic of India domestic smart card standard (ICAO MRZ not applicable)."
-      : mrz.present
-        ? mrz.compositeValid
-          ? `MRZ composite checksum valid (${mrz.format || "ICAO"}).`
-          : "MRZ present but failed checksum verification."
-        : "No Machine Readable Zone (MRZ) present in credential.",
-  });
-
-  factors.push({
-    code: "expiry_status",
-    weight: weights.expiryValid * 100,
-    contribution: weights.expiryValid * (100 - components.expiryValid),
-    explanation: isAadhaar
-      ? "Aadhaar credential is a permanent lifelong document with no expiration date."
-      : notExpiredIssue?.message || "Expiry date not evaluated.",
-  });
-
-  factors.push({
-    code: "tampering_risk",
-    weight: weights.tamperingProb * 100,
-    contribution: weights.tamperingProb * components.tamperingProb,
-    explanation: tampering.regions.length > 0
-      ? `Tampering probability ${components.tamperingProb.toFixed(0)}% — ${tampering.severity} severity with ${tampering.regions.length} anomalous region(s).`
-      : "ELA analysis found no pixel alteration anomalies.",
-  });
-
-  factors.push({
-    code: "face_analysis",
-    weight: weights.faceSimilarity * 100,
-    contribution: isBiometricMismatch ? 25 : weights.faceQuality * (100 - components.faceQuality),
-    explanation: isBiometricMismatch
-      ? `Biometric mismatch flagged: Live subject features diverge from document portrait (${face.similarity != null ? `${face.similarity}% similarity` : "mismatch detected"}).`
-      : face.detected && face.similarity != null
-      ? `Biometric comparison verified (${face.similarity}% similarity, portrait quality ${components.faceQuality.toFixed(0)}/100).`
-      : face.detected
-      ? `Portrait quality ${components.faceQuality.toFixed(0)}/100 (awaiting live camera biometric comparison).`
-      : "No facial portrait detected in current document.",
-  });
-
-  factors.push({
-    code: "identity_consistency",
-    weight: weights.identityScore * 100,
-    contribution: weights.identityScore * (100 - components.identityScore),
-    explanation: `Cross-field identity consistency score ${components.identityScore.toFixed(0)}/100 across ${identity.perField?.length ?? 0} assertions.`,
-  });
-
-  if (appliedMissingMrzFaceFloor) {
-    factors.push({
-      code: "mrz_and_portrait_absent_floor",
-      weight: 0,
-      contribution: Math.max(0, Math.round(90 - clamp(rawSum / totalWeights, 0, 100))),
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  const factors: RiskFactor[] = [
+    {
+      code: "image_quality",
+      weight: round1((w.imageQuality / totalWeight) * 100),
+      rawWeight: w.imageQuality * 100,
+      contribution: round1(contrib.imageQuality),
+      explanation: `Image quality ${components.imageQuality.toFixed(0)}/100 (provisional normalized weight ${round1((w.imageQuality / totalWeight) * 100)}%).`,
+    },
+    {
+      code: "doc_detect",
+      weight: round1((w.docDetectConf / totalWeight) * 100),
+      rawWeight: w.docDetectConf * 100,
+      contribution: round1(contrib.docDetectConf),
       explanation:
-        "Policy escalation floor (90/100): neither MRZ nor facial portrait was detected on an MRZ-applicable credential despite readable OCR.",
-    });
-  } else if (insufficientExtraction && !isBiometricMismatch) {
-    factors.push({
-      code: "insufficient_evidence_cap",
-      weight: 0,
-      contribution: 0,
+        docDetect.documentType === "unknown" && !isAadhaar
+          ? `Document classifier failed to identify standard credential (${components.docDetectConf.toFixed(0)}% confidence).`
+          : `Document classifier ${components.docDetectConf.toFixed(0)}% — type="${isAadhaar ? "aadhaar" : docDetect.documentType}".`,
+    },
+    {
+      code: "ocr_confidence",
+      weight: round1((w.ocrConf / totalWeight) * 100),
+      rawWeight: w.ocrConf * 100,
+      contribution: round1(contrib.ocrConf),
       explanation:
-        "OCR extraction yielded insufficient or low-confidence text. Risk score capped for manual human review rather than treated as confirmed fraud.",
+        ocr.fields.length > 0
+          ? `OCR confidence ${components.ocrConf.toFixed(0)}% — ${ocr.fields.length} field(s) extracted (not a fraud probability).`
+          : "No visual text fields identified by OCR engine.",
+    },
+    {
+      code: "mrz_validity",
+      weight: round1((w.mrzValid / totalWeight) * 100),
+      rawWeight: w.mrzValid * 100,
+      contribution: round1(contrib.mrzValid),
+      explanation: isNonMrz
+        ? "MRZ not applicable for classified non-MRZ credential profile."
+        : mrz.present
+          ? mrz.compositeValid
+            ? `MRZ composite checksum valid (${mrz.format || "ICAO"}).`
+            : "MRZ present but failed checksum verification."
+          : "No Machine Readable Zone (MRZ) detected on MRZ-applicable credential.",
+    },
+    {
+      code: "expiry_status",
+      weight: round1((w.expiryValid / totalWeight) * 100),
+      rawWeight: w.expiryValid * 100,
+      contribution: round1(contrib.expiryValid),
+      explanation: isAadhaar
+        ? "Aadhaar has no expiration date (permanent credential format)."
+        : notExpiredIssue?.message || "Expiry date not evaluated.",
+    },
+    {
+      code: "tampering_risk",
+      weight: round1((w.tamperingProb / totalWeight) * 100),
+      rawWeight: w.tamperingProb * 100,
+      contribution: round1(contrib.tamperingProb),
+      explanation:
+        tampering.regions.length > 0
+          ? `ELA tampering signal ${components.tamperingProb.toFixed(0)}% — ${tampering.severity} severity (${tampering.regions.length} region(s)).`
+          : tampering.verdict === "NOT_EVALUATED"
+            ? "Forensic ELA not evaluated on input."
+            : "ELA found no JPEG grid anomalies (does not establish physical authenticity).",
+    },
+    {
+      code: "face_analysis",
+      weight: round1(((w.faceQuality + w.faceSimilarity) / totalWeight) * 100),
+      rawWeight: (w.faceQuality + w.faceSimilarity) * 100,
+      contribution: round1(contrib.faceQuality + contrib.faceSimilarity),
+      explanation: isBiometricMismatch
+        ? `Biometric mismatch flagged on provisional threshold (<${PROVISIONAL_FACE_MISMATCH_THRESHOLD}% similarity; ${face.similarity != null ? `${face.similarity}%` : "mismatch"}).`
+        : face.detected && face.similarity != null
+          ? `Face comparison similarity ${face.similarity}% (provisional proxy threshold), portrait quality ${components.faceQuality.toFixed(0)}/100.`
+          : face.detected
+            ? `Portrait quality ${components.faceQuality.toFixed(0)}/100 (live reference comparison unavailable).`
+            : "No facial portrait detected in document image.",
+    },
+    {
+      code: "identity_consistency",
+      weight: round1((w.identityScore / totalWeight) * 100),
+      rawWeight: w.identityScore * 100,
+      contribution: round1(contrib.identityScore),
+      explanation: `Cross-field consistency score ${components.identityScore.toFixed(0)}/100 across ${identity.perField?.length ?? 0} assertions.`,
+    },
+  ];
+
+  // Append explicit policy overrides as auditable factor entries (weight 0)
+  for (const ov of policyOverrides) {
+    factors.push({
+      code: ov.code,
+      weight: 0,
+      contribution: ov.newScore - ov.previousScore,
+      explanation: `${ov.reason} (${ov.previousScore} → ${ov.newScore})`,
+      isOverride: true,
     });
   }
 
@@ -248,26 +320,78 @@ export async function computeRisk(input: {
   else if (rawScore < 70) level = "MEDIUM";
   else level = "HIGH";
 
+  // Separate mandatory human review from numeric risk score!
+  const hasCriticalValidation = validation.summaryCritical > 0;
+  const hasHighValidation = validation.summaryHigh > 0;
+  const reviewRequired =
+    insufficientExtraction ||
+    isBiometricMismatch ||
+    hasCriticalValidation ||
+    hasHighValidation ||
+    docDetect.documentType === "unknown" ||
+    evidenceCompleteness < 80 ||
+    level !== "LOW";
+
+  const verificationStatus: RiskResult["verificationStatus"] = isBiometricMismatch
+    ? "BIOMETRIC_MISMATCH"
+    : hasCriticalValidation
+      ? "CONFLICT"
+      : insufficientExtraction
+        ? "INCONCLUSIVE"
+        : ocr.fields.some((f) => f.validationStatus === "PASS" || f.validationStatus === "FORMAT_VALID")
+          ? "FORMAT_CHECKED"
+          : "UNVERIFIED";
+
+  const decisionStatus: RiskResult["decisionStatus"] =
+    isBiometricMismatch || level === "HIGH"
+      ? "ESCALATE"
+      : insufficientExtraction || reviewRequired
+        ? level === "MEDIUM"
+          ? "SECONDARY_VERIFICATION"
+          : "REVIEW_REQUIRED"
+        : "PROVISIONAL_LOW_RISK";
+
+  // NEVER claim identity is "verified" from a low numerical risk score!
   let recommendedAction: string;
   if (isBiometricMismatch) {
-    recommendedAction = "Biometric mismatch detected between document portrait and live passenger. Immediate supervisor escalation required.";
+    recommendedAction =
+      "Biometric mismatch flagged (provisional threshold). Escalate to supervisor for manual identity inspection.";
   } else if (docDetect.documentType === "unknown" && !isAadhaar) {
-    recommendedAction = "Reject non-credential submission. Request valid government-issued identity credential.";
-  } else if (level === "LOW") {
-    recommendedAction = isAadhaar
-      ? "Proceed with clearance workflow. Aadhaar identity verified."
-      : "Proceed with clearance workflow.";
-  } else if (level === "MEDIUM") {
-    recommendedAction = "Escalate to supervisor for secondary document review.";
+    recommendedAction =
+      "Unrecognized document type. Manual review required — request supported government-issued credential.";
+  } else if (insufficientExtraction) {
+    recommendedAction =
+      "Manual review required: OCR evidence is insufficient or low confidence (does not establish fraud or authenticity).";
+  } else if (level === "HIGH") {
+    recommendedAction = "Manual secondary verification and supervisor escalation required.";
+  } else if (reviewRequired) {
+    recommendedAction =
+      "Manual review required: missing checks or validation warnings remain (low triage score does not authorize automatic clearance).";
   } else {
-    recommendedAction = "Manual secondary verification required. Flag case.";
+    recommendedAction =
+      "Provisional low triage risk (format checks passed; external registry verification unavailable). Human officer determination required.";
   }
+
+  // Assessment confidence is strictly unavailable when OCR failed or evidence completeness is low
+  const assessmentConfidence =
+    insufficientExtraction || ocr.overallConfidence <= 0
+      ? null
+      : Math.round(Math.min(100, ocr.overallConfidence * 100 * (evidenceCompleteness / 100)));
 
   return {
     score: Math.round(rawScore),
+    baseWeightedScore: round1(baseWeightedScore),
     level,
     recommendedAction,
-    engineVersion: "explainable-v1",
+    engineVersion: "provisional-rules-v2.0",
+    weightsCalibrated: false,
+    evidenceCompleteness,
+    assessmentConfidence,
+    verificationStatus,
+    decisionStatus,
+    reviewRequired,
+    policyOverrides,
+    missingChecks,
     factors,
   };
 }

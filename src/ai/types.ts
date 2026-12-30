@@ -52,9 +52,10 @@ export interface OcrField {
   fieldName: string;
   fieldValue?: string | null;
   confidence: number;
+  confidenceSource?: "word_level" | "line_level" | "document_fallback";
   boundingBox?: BBox;
   source: "ocr";
-  validationStatus?: "UNVALIDATED" | "PASS" | "WARNING" | "FAIL" | "NOT_APPLICABLE" | "REVIEW_REQUIRED";
+  validationStatus?: "UNVALIDATED" | "PASS" | "FORMAT_VALID" | "WARNING" | "FAIL" | "NOT_APPLICABLE" | "REVIEW_REQUIRED";
   validationReason?: string;
 }
 
@@ -158,16 +159,34 @@ export interface IdentityConsistencyResult {
 
 export interface RiskFactor {
   code: string;
-  weight: number;
-  contribution: number;
+  weight: number; // normalized percentage (0..100, summing to 100 across base factors)
+  rawWeight?: number;
+  contribution: number; // normalized point contribution toward base weighted score
   explanation: string;
+  isOverride?: boolean;
+}
+
+export interface RiskPolicyOverride {
+  code: string;
+  previousScore: number;
+  newScore: number;
+  reason: string;
 }
 
 export interface RiskResult {
   score: number;
+  baseWeightedScore?: number;
   level: "LOW" | "MEDIUM" | "HIGH";
   recommendedAction: string;
   engineVersion: string;
+  weightsCalibrated?: boolean;
+  evidenceCompleteness?: number; // 0..100
+  assessmentConfidence?: number | null; // null when insufficient evidence
+  verificationStatus?: "UNVERIFIED" | "FORMAT_CHECKED" | "INCONCLUSIVE" | "CONFLICT" | "BIOMETRIC_MISMATCH";
+  decisionStatus?: "REVIEW_REQUIRED" | "SECONDARY_VERIFICATION" | "ESCALATE" | "PROVISIONAL_LOW_RISK";
+  reviewRequired?: boolean;
+  policyOverrides?: RiskPolicyOverride[];
+  missingChecks?: string[];
   factors: RiskFactor[];
 }
 

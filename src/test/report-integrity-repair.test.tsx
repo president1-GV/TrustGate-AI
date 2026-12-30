@@ -273,6 +273,67 @@ describe("TRUSTGATE AI — Report Integrity, Date Validation & Risk Engine Repai
     });
     expect(readableMissingBoth.score).toBeGreaterThanOrEqual(90);
     expect(readableMissingBoth.factors.some((f) => f.code === "mrz_and_portrait_absent_floor")).toBe(true);
+    expect(readableMissingBoth.policyOverrides?.some((o) => o.code === "mrz_and_portrait_absent_floor")).toBe(true);
+  });
+
+  it("RISK-02: never claims Aadhaar identity verified on low risk, enforces reviewRequired, normalizes weights to 100%, and blocks broad IND bypass", async () => {
+    // Low-risk Aadhaar must NOT claim "identity verified" and must list external registry as missing check
+    const aadhaarLow = await computeRisk({
+      imageQuality: { score: 90, grade: "EXCELLENT", blur: 2, brightness: 130, contrast: 50, noise: 3, width: 1000, height: 700, issues: [] } as any,
+      docDetect: { documentType: "aadhaar", confidence: 0.94, boundingBox: { x: 0, y: 0, w: 100, h: 100 } },
+      ocr: {
+        provider: "tesseract.js (eng)",
+        rawText: "Unique Identification Authority of India\nGovernment of India\nYour Aadhaar No: 2341 2341 2346",
+        overallConfidence: 0.91,
+        fields: [
+          { fieldName: "FULL_NAME", fieldValue: "SYNTHETIC NAME", confidence: 0.91, source: "ocr", validationStatus: "PASS" },
+          { fieldName: "DOCUMENT_NUMBER", fieldValue: "2341 2341 2346", confidence: 0.91, source: "ocr", validationStatus: "PASS" },
+          { fieldName: "ISSUING_AUTHORITY", fieldValue: "Unique Identification Authority of India (UIDAI)", confidence: 0.91, source: "ocr", validationStatus: "PASS" },
+        ],
+        executionMs: 100,
+      },
+      mrz: { present: false, applicability: "NOT_APPLICABLE", compositeValid: false, checkDigitsValid: false, rawLines: [], mismatches: [] },
+      validation: { issues: [], status: "PASS", summaryPass: 3, summaryWarn: 0, summaryHigh: 0, summaryCritical: 0 },
+      tampering: { probability: 1, confidence: 95, severity: "NONE", regions: [], verdict: "NO_ANOMALY_DETECTED" },
+      face: { detected: true, quality: 88, similarity: 90, resultLabel: "FACE_DETECTED" },
+      identity: { score: 92, perField: [] },
+    });
+
+    expect(aadhaarLow.engineVersion).toBe("provisional-rules-v2.0");
+    expect(aadhaarLow.weightsCalibrated).toBe(false);
+    expect(aadhaarLow.recommendedAction).not.toMatch(/identity verified/i);
+    expect(aadhaarLow.missingChecks).toContain("authorized_external_identity_registry");
+    expect(aadhaarLow.verificationStatus).toBe("FORMAT_CHECKED");
+
+    // Base factor weights must sum to ~100% (normalized!)
+    const baseWeightSum = aadhaarLow.factors
+      .filter((f) => !f.isOverride)
+      .reduce((acc, f) => acc + f.weight, 0);
+    expect(Math.round(baseWeightSum)).toBe(100);
+
+    // Broad NATIONALITY=IND + 4-digit number MUST NOT bypass MRZ requirements
+    const indNonAadhaar = await computeRisk({
+      imageQuality: { score: 85, grade: "GOOD", blur: 5, brightness: 130, contrast: 50, noise: 5, width: 1000, height: 700, issues: [] } as any,
+      docDetect: { documentType: "passport", confidence: 0.9, boundingBox: { x: 0, y: 0, w: 100, h: 100 } },
+      ocr: {
+        provider: "tesseract.js (eng)",
+        rawText: "REPUBLIC OF INDIA PASSPORT SAMPLE 1234",
+        overallConfidence: 0.85,
+        fields: [
+          { fieldName: "NATIONALITY", fieldValue: "IND", confidence: 0.85, source: "ocr" },
+          { fieldName: "DOCUMENT_NUMBER", fieldValue: "Z1234567", confidence: 0.85, source: "ocr" },
+        ],
+        executionMs: 100,
+      },
+      mrz: { present: false, applicability: "APPLICABLE", compositeValid: false, checkDigitsValid: false, rawLines: [], mismatches: [] },
+      validation: { issues: [], status: "FAIL", summaryPass: 1, summaryWarn: 1, summaryHigh: 1, summaryCritical: 0 },
+      tampering: { probability: 0, confidence: 95, severity: "NONE", regions: [], verdict: "NO_ANOMALY_DETECTED" },
+      face: { detected: false, quality: 0, resultLabel: "NO_FACE" },
+      identity: { score: 50, perField: [] },
+    });
+    expect(indNonAadhaar.score).toBeGreaterThanOrEqual(90);
+    expect(indNonAadhaar.reviewRequired).toBe(true);
+    expect(indNonAadhaar.policyOverrides?.some((o) => o.code === "mrz_and_portrait_absent_floor")).toBe(true);
   });
 
   it("UI-01: ForensicSpecimenCard never claims specimen is authenticated or shows fake 98.4% match", () => {

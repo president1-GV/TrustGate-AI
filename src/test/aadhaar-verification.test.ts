@@ -174,7 +174,8 @@ rey arene. JE 3a`;
     // Original Authentic Aadhaar MUST be low risk and approved
     expect(risk.level).toBe("LOW");
     expect(risk.score).toBeLessThanOrEqual(25);
-    expect(risk.recommendedAction).toContain("Proceed with clearance workflow");
+    expect(risk.recommendedAction).toMatch(/Provisional low triage risk/i);
+    expect(risk.recommendedAction).not.toMatch(/identity verified/i);
   });
 
   it("AADHAAR-05: detectCredential correctly identifies country IND and archetype ind_aadhaar", () => {

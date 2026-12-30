@@ -581,6 +581,7 @@ export async function runOcr(
   let rawText = "";
   let orientedCanvas = canvas;
   let orientationApplied = 0;
+  let capturedLines: Array<{ text?: string; confidence?: number; words?: Array<{ text?: string; confidence?: number }> }> = [];
   let languagesUsed: string[] = ["eng"];
   let fallbackReason = shouldProbeLocalOcrService()
     ? "Preferred OCR service unavailable; fell back to browser Tesseract.js."
@@ -597,6 +598,8 @@ export async function runOcr(
     let bestText = ret0.data.text || "";
     let bestConf = (ret0.data.confidence || 0) / 100;
     let bestAngle = 0;
+    let bestLines: Array<{ text?: string; confidence?: number; words?: Array<{ text?: string; confidence?: number }> }> =
+      Array.isArray((ret0.data as any)?.lines) ? (ret0.data as any).lines : [];
     let bestScore = scoreOrientationCandidate(bestText, bestConf);
 
     const needsRotationSearch =
@@ -618,6 +621,7 @@ export async function runOcr(
           bestText = candText;
           bestConf = candConf;
           bestAngle = angle;
+          bestLines = Array.isArray((candRet.data as any)?.lines) ? (candRet.data as any).lines : [];
           bestScore = candScore;
         }
 
@@ -632,6 +636,7 @@ export async function runOcr(
     rawText = bestText;
     overallConfidence = bestConf;
     orientationApplied = bestAngle;
+    capturedLines = bestLines;
 
     // Targeted multilingual retry ONLY if English OCR confidence is weak and document hints Indic/Aadhaar
     const detectedScripts = detectIndicScripts(rawText);
@@ -654,6 +659,7 @@ export async function runOcr(
         if (multiScore > bestScore) {
           rawText = multiText;
           overallConfidence = multiConf;
+          capturedLines = Array.isArray((multiRet.data as any)?.lines) ? (multiRet.data as any).lines : [];
         }
       } catch {
         // Secondary language model unavailable; retain honest English-only result
@@ -851,6 +857,47 @@ export async function runOcr(
   }
 
   const enrichedFields = enrichOcrFields(fields, rawText, overallConfidence);
+
+  // Measure field-level confidence from Tesseract word/line confidences when available (never fake it)
+  const tessLines = typeof capturedLines !== "undefined" && Array.isArray(capturedLines) ? capturedLines : [];
+  const normTok = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  for (const field of enrichedFields) {
+    if (field.confidenceSource) continue;
+    const target = normTok(field.fieldValue || "");
+    if (!target || tessLines.length === 0) {
+      field.confidenceSource = "document_fallback";
+      continue;
+    }
+    let matchedWordConfs: number[] = [];
+    let matchedLineConf: number | null = null;
+    for (const line of tessLines) {
+      const lineNorm = normTok(line.text || "");
+      if (lineNorm && (lineNorm.includes(target) || target.includes(lineNorm))) {
+        if (Array.isArray(line.words)) {
+          for (const w of line.words) {
+            const wNorm = normTok(w.text || "");
+            if (wNorm && target.includes(wNorm) && typeof w.confidence === "number" && Number.isFinite(w.confidence)) {
+              matchedWordConfs.push(w.confidence / 100);
+            }
+          }
+        }
+        if (typeof line.confidence === "number" && Number.isFinite(line.confidence)) {
+          matchedLineConf = line.confidence / 100;
+        }
+        if (matchedWordConfs.length > 0 || matchedLineConf != null) break;
+      }
+    }
+    if (matchedWordConfs.length > 0) {
+      field.confidence = Math.round((matchedWordConfs.reduce((a, b) => a + b, 0) / matchedWordConfs.length) * 100) / 100;
+      field.confidenceSource = "word_level";
+    } else if (matchedLineConf != null) {
+      field.confidence = Math.round(matchedLineConf * 100) / 100;
+      field.confidenceSource = "line_level";
+    } else {
+      field.confidenceSource = "document_fallback";
+    }
+  }
+
   const executionMs = performance.now() - start;
   return {
     provider: `tesseract.js (${languagesUsed.join("+")})`,
