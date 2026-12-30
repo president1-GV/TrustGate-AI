@@ -561,8 +561,8 @@
     "title": "Sub-Standard Resolution (Case #9)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 43,
+    "actualAiConfidence": 83,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -630,8 +630,8 @@
     "title": "Sub-Standard Resolution (Case #10)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 43,
+    "actualAiConfidence": 83,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -699,8 +699,8 @@
     "title": "Sub-Standard Resolution (Case #11)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 43,
+    "actualAiConfidence": 83,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -768,8 +768,8 @@
     "title": "Motion Blur Artifacts (Case #12)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 42,
+    "actualAiConfidence": 83,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -837,8 +837,8 @@
     "title": "Motion Blur Artifacts (Case #13)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 42,
+    "actualAiConfidence": 83,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -906,8 +906,8 @@
     "title": "Motion Blur Artifacts (Case #14)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 42,
+    "actualAiConfidence": 83,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -975,8 +975,8 @@
     "title": "Laminate Specular Glare (Case #15)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 46,
+    "actualAiConfidence": 82,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -1044,8 +1044,8 @@
     "title": "Laminate Specular Glare (Case #16)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 46,
+    "actualAiConfidence": 82,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -1113,8 +1113,8 @@
     "title": "Laminate Specular Glare (Case #17)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 46,
+    "actualAiConfidence": 82,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -1389,8 +1389,8 @@
     "title": "Partial Document Crop (Case #21)",
     "passed": true,
     "actualDecision": "REVIEW",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 47,
+    "actualAiConfidence": 81,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -1458,8 +1458,8 @@
     "title": "Partial Document Crop (Case #22)",
     "passed": true,
     "actualDecision": "REVIEW",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 47,
+    "actualAiConfidence": 81,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -4839,8 +4839,8 @@
     "title": "15-Second Ingestion Timeout (Case #71)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 40,
+    "actualAiConfidence": 84,
     "stageResults": {
       "imageQuality": {
         "status": "PASS",
@@ -4908,8 +4908,8 @@
     "title": "15-Second Ingestion Timeout (Case #72)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 40,
+    "actualAiConfidence": 84,
     "stageResults": {
       "imageQuality": {
         "status": "PASS",
@@ -4977,8 +4977,8 @@
     "title": "15-Second Ingestion Timeout (Case #73)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 40,
+    "actualAiConfidence": 84,
     "stageResults": {
       "imageQuality": {
         "status": "PASS",
@@ -5046,8 +5046,8 @@
     "title": "Corrupted API Payload (Case #74)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 40,
+    "actualAiConfidence": 84,
     "stageResults": {
       "imageQuality": {
         "status": "PASS",
@@ -5115,8 +5115,8 @@
     "title": "Corrupted API Payload (Case #75)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 40,
+    "actualAiConfidence": 84,
     "stageResults": {
       "imageQuality": {
         "status": "PASS",
@@ -5736,8 +5736,8 @@
     "title": "Client Refresh During Pipeline (Case #84)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 40,
+    "actualAiConfidence": 84,
     "stageResults": {
       "imageQuality": {
         "status": "PASS",
@@ -5805,8 +5805,8 @@
     "title": "Client Refresh During Pipeline (Case #85)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 40,
+    "actualAiConfidence": 84,
     "stageResults": {
       "imageQuality": {
         "status": "PASS",
@@ -6702,8 +6702,8 @@
     "title": "Malicious File Type Injection (Case #98)",
     "passed": true,
     "actualDecision": "FAIL",
-    "actualRiskScore": 90,
-    "actualAiConfidence": 64,
+    "actualRiskScore": 88,
+    "actualAiConfidence": 65,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -6771,8 +6771,8 @@
     "title": "Malicious File Type Injection (Case #99)",
     "passed": true,
     "actualDecision": "FAIL",
-    "actualRiskScore": 90,
-    "actualAiConfidence": 64,
+    "actualRiskScore": 88,
+    "actualAiConfidence": 65,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",
@@ -6840,8 +6840,8 @@
     "title": "28MB Oversized Payload (Case #100)",
     "passed": true,
     "actualDecision": "INCONCLUSIVE",
-    "actualRiskScore": 58,
-    "actualAiConfidence": 77,
+    "actualRiskScore": 45,
+    "actualAiConfidence": 82,
     "stageResults": {
       "imageQuality": {
         "status": "FAIL",

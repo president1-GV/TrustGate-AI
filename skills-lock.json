@@ -1,29 +1,50 @@
 {
-  "version": 1,
   "skills": {
     "insforge": {
-      "source": "insforge/agent-skills",
-      "sourceType": "github",
+      "computedHash": "27dd11c6923573d9e198799f57fba1b6105e5b06d9f1b04b58eacd6d57f90a5c",
       "skillPath": "skills/insforge/SKILL.md",
-      "computedHash": "aa9eff7d98c2e6e7e60a31af427f02c6dc2ee5da554c585962e3ddc841fd0dd2"
+      "source": "insforge/agent-skills",
+      "sourceType": "github"
     },
     "insforge-cli": {
-      "source": "insforge/agent-skills",
-      "sourceType": "github",
+      "computedHash": "074509bb5922c2d0caf92e5ca10d701b54f5da8f11d52abe108e40d7e6e419d6",
       "skillPath": "skills/insforge-cli/SKILL.md",
-      "computedHash": "2b213072d9760022bbd24b3f7a61c319f94277ab8e976c2d6af49d14025d90d6"
+      "source": "insforge/agent-skills",
+      "sourceType": "github"
     },
     "insforge-debug": {
-      "source": "insforge/agent-skills",
-      "sourceType": "github",
+      "computedHash": "8df13b75501181d3dac551fdc3bf994c9fb5bd92722dc2896e1e1d8574660ec2",
       "skillPath": "skills/insforge-debug/SKILL.md",
-      "computedHash": "d675f9b9aa8929642ec007238ae40ba429080a5d8c21777cf18fa8d240f7dca2"
+      "source": "insforge/agent-skills",
+      "sourceType": "github"
     },
     "insforge-integrations": {
-      "source": "insforge/agent-skills",
-      "sourceType": "github",
+      "computedHash": "0236c7c5713bf999f2e9c95c7f1d655faa632c42dc1a295410e456d3f7963a35",
       "skillPath": "skills/insforge-integrations/SKILL.md",
-      "computedHash": "efb9988e0872e731be136b9b9156484ee2fc789e287fc9934aa3d59872c61681"
+      "source": "insforge/agent-skills",
+      "sourceType": "github"
+    },
+    "supabase": {
+      "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+      "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1",
+      "skillPath": "skills/supabase/SKILL.md",
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
+    },
+    "supabase-postgres-best-practices": {
+      "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
+      "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
+    },
+    "supabase-server": {
+      "commit": "3bc9054c0f5d185c4fc08cad89186761b7f94afb",
+      "computedHash": "9a560aef83b25cbd6aa1c4f77dcdad7c771014d7ba30f64811b81516477ead12",
+      "skillPath": "skills/supabase-server/SKILL.md",
+      "source": "supabase/server",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

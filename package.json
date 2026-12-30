@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
+    "@supabase/server": "^1.10.0",
     "@supabase/supabase-js": "2.120.0",
     "@tanstack/react-query": "^5.62.8",
     "@types/node": "^26.4.1",
@@ -48,6 +49,7 @@
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",
     "jsdom": "^25.0.1",
+    "prisma": "^7.10.1",
     "vitest": "^4.1.11"
   }
 }
