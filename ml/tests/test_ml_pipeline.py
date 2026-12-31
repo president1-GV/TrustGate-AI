@@ -24,13 +24,19 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from ml.pipeline.dataset_manager import safe_extract_archive
+from ml.pipeline.dataset_manager import audit_idnet_2025, safe_extract_archive
 from ml.pipeline.eval_metrics import (
     character_error_rate,
     compute_binary_forgery_metrics,
     compute_multiclass_metrics,
     field_exact_match,
     word_error_rate,
+)
+from ml.pipeline.train_idnet_forgery import (
+    base_identity_stem,
+    build_identity_disjoint_samples,
+    extract_forensic_features,
+    normalize_jpeg_rgb,
 )
 
 
@@ -262,6 +268,68 @@ class TestSafeExtractArchive(unittest.TestCase):
             fake_archive.write_bytes(b"plain text data")
             with self.assertRaises(ValueError):
                 safe_extract_archive(fake_archive, tmp_path / "out")
+
+
+class TestIDNetForgeryPipeline(unittest.TestCase):
+    def test_base_identity_stem(self) -> None:
+        self.assertEqual(
+            base_identity_stem(Path("generated.photos_v3_0000170.png"), "positive"),
+            "generated.photos_v3_0000170",
+        )
+        self.assertEqual(
+            base_identity_stem(Path("generated.photos_v3_0000170_fake_fraud5_01.jpg"), "fraud5"),
+            "generated.photos_v3_0000170",
+        )
+
+    def test_build_identity_disjoint_samples_zero_stem_overlap(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pos_dir = root / "positive"
+            f5_dir = root / "fraud5_inpaint_and_rewrite"
+            f6_dir = root / "fraud6_crop_and_replace"
+            for d in (pos_dir, f5_dir, f6_dir):
+                d.mkdir(parents=True)
+
+            img = Image.new("RGB", (64, 40), color=(120, 140, 160))
+            for i in range(20):
+                stem = f"id_{i:04d}"
+                img.save(pos_dir / f"{stem}.png", format="PNG")
+                img.save(f5_dir / f"{stem}_fake_0.jpg", format="JPEG", quality=75)
+                img.save(f6_dir / f"{stem}_fake_1.jpg", format="JPEG", quality=75)
+
+            splits = build_identity_disjoint_samples(root, max_per_class=20, seed=42)
+            tr_stems = {r["stem"] for r in splits["train"]}
+            va_stems = {r["stem"] for r in splits["validation"]}
+            te_stems = {r["stem"] for r in splits["test"]}
+
+            self.assertTrue(tr_stems)
+            self.assertTrue(va_stems)
+            self.assertTrue(te_stems)
+            self.assertTrue(tr_stems.isdisjoint(va_stems))
+            self.assertTrue(tr_stems.isdisjoint(te_stems))
+            self.assertTrue(va_stems.isdisjoint(te_stems))
+
+    def test_normalize_jpeg_rgb_and_extract_forensic_features(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "sample.png"
+            Image.new("RGB", (120, 80), color=(200, 180, 160)).save(img_path, format="PNG")
+
+            rgb = normalize_jpeg_rgb(img_path, jpeg_quality=75, size=(320, 200), match_source_q75=True)
+            self.assertEqual(rgb.shape, (200, 320, 3))
+
+            feats = extract_forensic_features(rgb)
+            self.assertEqual(feats.shape, (30,))
+            self.assertFalse(bool(any(x != x for x in feats)))
+
+    def test_audit_idnet_2025_returns_dict(self) -> None:
+        summary = audit_idnet_2025()
+        self.assertIn("present", summary)
+        self.assertIn("total_files", summary)
+        self.assertIn("shards", summary)
 
 
 if __name__ == "__main__":

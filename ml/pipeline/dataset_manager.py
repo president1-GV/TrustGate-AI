@@ -271,8 +271,29 @@ def audit_local_synthetic_kyc() -> Dict[str, Any]:
     }
 
 
+def audit_idnet_2025() -> Dict[str, Any]:
+    idnet_root = DATASETS_DIR / "raw" / "eu" / "idnet_2025" / "extracted"
+    if not idnet_root.exists():
+        return {"present": False, "shards": {}, "total_files": 0}
+    shards: Dict[str, Dict[str, int]] = {}
+    total_files = 0
+    for shard_dir in sorted(p for p in idnet_root.iterdir() if p.is_dir()):
+        class_counts: Dict[str, int] = {}
+        for cls_dir in sorted(p for p in shard_dir.iterdir() if p.is_dir()):
+            if cls_dir.name == "meta":
+                continue
+            count = sum(1 for f in cls_dir.iterdir() if f.is_file() and f.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"})
+            if count:
+                class_counts[cls_dir.name] = count
+                total_files += count
+        if class_counts:
+            shards[shard_dir.name] = class_counts
+    return {"present": total_files > 0, "shards": shards, "total_files": total_files}
+
+
 def write_manifest() -> Dict[str, Any]:
     local_audit = audit_local_synthetic_kyc()
+    idnet_audit = audit_idnet_2025()
     catalog = [dict(x) for x in DATASET_CATALOG]
     for entry in catalog:
         if entry["id"] == "local_synthetic_indian_kyc":
@@ -281,6 +302,10 @@ def write_manifest() -> Dict[str, Any]:
             entry["actual_size_mb"] = local_audit.get("total_mb", 0.0)
             entry["class_counts"] = local_audit.get("counts", {})
             entry["duplicate_files"] = local_audit.get("duplicates_count", 0)
+        elif entry["id"] == "idnet_2025" and idnet_audit["present"]:
+            entry["download_status"] = "PRESENT_LOCAL_SELECTIVE_SHARDS"
+            entry["num_images"] = idnet_audit["total_files"]
+            entry["shard_counts"] = idnet_audit["shards"]
         else:
             entry["download_status"] = "NOT_DOWNLOADED_LOCAL"
 

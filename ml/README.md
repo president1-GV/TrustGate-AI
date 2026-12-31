@@ -17,6 +17,7 @@ Central `DATA_ROOT` and model registry defaults live in [`ml/config.py`](config.
 - `ml/pipeline/dataset_manager.py` — Legally compliant dataset catalog, 10-country coverage report, SHA-256 duplicate auditor, and Zip-Slip/Tar-traversal-safe archive extractor (`safe_extract_archive`).
 - `ml/pipeline/prepare_splits.py` — Leakage-free train/validation/test splitter (70/15/15, seed 42) with strict SHA-256 zero-overlap assertions.
 - `ml/pipeline/train_classifier.py` — Trains the baseline Logistic Regression classifier, `CompactDocCNN`, and synthetic manipulation ELA+LR detector; writes `ml/reports/local_training_eval_report.json` and checkpoints under `ai/checkpoints/`.
+- `ml/pipeline/train_idnet_forgery.py` — Runs the JPEG-normalized, identity-disjoint `IDNet-2025` (`EST` shard, `CC-BY-4.0`) forgery benchmark (`ELA+Edge+Laplacian LogisticRegression` and `ResNet18`); writes `ml/reports/idnet_est_forgery_eval_report.json` and `ai/checkpoints/idnet_est_forgery_resnet18_v1.pt`.
 - `ml/pipeline/eval_metrics.py` — Reusable OCR (`character_error_rate`, `word_error_rate`, `field_exact_match`) and classification/forgery metrics (`compute_multiclass_metrics`, `compute_binary_forgery_metrics`).
 - `ml/notebooks/` — Free GPU cloud starter notebooks:
   - [`trustgate_paddleocr_colab.ipynb`](notebooks/trustgate_paddleocr_colab.ipynb) — Multilingual PaddleOCR (EN/HI/CH) benchmark & fine-tuning on Google Colab / Kaggle GPU.
@@ -37,7 +38,10 @@ python ml/pipeline/prepare_splits.py
 # 3. Train baseline LR, CompactDocCNN, and synthetic manipulation ELA+LR detector
 python ml/pipeline/train_classifier.py
 
-# 4. Run unit tests (standard library unittest)
+# 4. Run IDNet-2025 (EST) forgery detection benchmark (ELA+LR + ResNet18)
+python ml/pipeline/train_idnet_forgery.py
+
+# 5. Run unit tests (standard library unittest)
 python -m unittest discover -s ml/tests -v
 ```
 
@@ -45,8 +49,8 @@ Generated outputs:
 - Dataset manifest: `datasets/manifests/trustgate_dataset_manifest.json` (git-ignored)
 - File checksums: `datasets/checksums/local_dataset_sha256.json` (git-ignored)
 - Split manifest: `datasets/manifests/split_manifest.json` (git-ignored)
-- Model checkpoint: `ai/checkpoints/doc_classifier_cnn_v1.pt` (git-ignored)
-- Evaluation report (no images/PII): `ml/reports/local_training_eval_report.json`
+- Model checkpoints: `ai/checkpoints/doc_classifier_cnn_v1.pt`, `ai/checkpoints/idnet_est_forgery_resnet18_v1.pt` (git-ignored)
+- Evaluation reports (no images/PII): `ml/reports/local_training_eval_report.json`, `ml/reports/idnet_est_forgery_eval_report.json`
 
 ## Dataset License Table
 

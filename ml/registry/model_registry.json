@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0.0",
-  "updated_at": "2026-12-30T19:01:49.846505+00:00",
+  "updated_at": "2026-12-31T11:14:41.559557+00:00",
   "models": {
     "doc_classifier_cnn:v1": {
       "model_name": "doc_classifier_cnn",
@@ -27,6 +27,35 @@
       "parameters_count": 20117,
       "author": "TRUSTGATE_AI_MLOPS",
       "registered_at": "2026-12-30T19:01:49.846489+00:00"
+    },
+    "idnet_est_forgery_resnet18:v1": {
+      "model_name": "idnet_est_forgery_resnet18",
+      "architecture": "ResNet18 (JPEG Q=75 normalized, 1-logit BCE head)",
+      "version": "v1",
+      "task": "idnet2025_est_synthetic_forgery_binary_classification",
+      "artifact_path": "ai\\checkpoints\\idnet_est_forgery_resnet18_v1.pt",
+      "artifact_sha256": "76fe393ed2359c024f09811873b301ae5ee44664cdde89d60db4023fbcfef382",
+      "dataset": {
+        "name": "cactuslab/IDNet-2025/EST",
+        "dataset_sha256": "bd4c6763707fba2bb64eb8d70b65916a5dcb31c7c7109796326cf412cf142ef6",
+        "split_sha256": "cf8528c58b8178bbe92b190da60ef44eac510b8c3acbe51fc11a12798e5ac1ff"
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "roc_auc": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "codec_fair_attack_type_roc_auc": 0.7788,
+        "inference_ms_per_image": 18.86,
+        "training_seconds": 147.23,
+        "epochs": 3
+      },
+      "parameters_count": 11177025,
+      "author": "TRUSTGATE_AI_MLOPS",
+      "registered_at": "2026-12-31T11:14:41.559557+00:00"
     }
   }
 }
