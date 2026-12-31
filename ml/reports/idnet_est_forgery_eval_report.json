@@ -162,5 +162,6 @@
     "checkpoint_size_bytes": 44789970,
     "checkpoint_sha256": "76fe393ed2359c024f09811873b301ae5ee44664cdde89d60db4023fbcfef382"
   },
-  "mlflow_run_id": "8ad6aab3ac7b49fb83d63ddf71f03955"
+  "mlflow_run_id": "8ad6aab3ac7b49fb83d63ddf71f03955",
+  "split_sha256": "d5eb622bde1416e09243ba2b237c5f0d2c13aced52ed83c7a012db004e99df50"
 }

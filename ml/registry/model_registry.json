@@ -38,7 +38,7 @@
       "dataset": {
         "name": "cactuslab/IDNet-2025/EST",
         "dataset_sha256": "bd4c6763707fba2bb64eb8d70b65916a5dcb31c7c7109796326cf412cf142ef6",
-        "split_sha256": "cf8528c58b8178bbe92b190da60ef44eac510b8c3acbe51fc11a12798e5ac1ff"
+        "split_sha256": "d5eb622bde1416e09243ba2b237c5f0d2c13aced52ed83c7a012db004e99df50"
       },
       "metrics": {
         "accuracy": 1.0,

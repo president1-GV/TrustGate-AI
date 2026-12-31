@@ -1,10 +1,11 @@
 """IDNet-2025 (EST) Forgery Detection & Calibration Benchmark.
 
 Key engineering safeguards:
-1. Format shortcut elimination: positive images in IDNet-2025 EST are `.png`
-   while fraud5/fraud6 images are `.jpg`. Every image is re-encoded identically
-   in memory to JPEG (default quality=92) BEFORE ELA feature extraction or CNN
-   inference so the model cannot cheat on PNG-vs-JPEG compression leakage.
+1. Format shortcut elimination: positive images in IDNet-2025 EST carry a `.png`
+   extension (actually JPEG Q=80) while fraud5/fraud6 images are `.jpg` (JPEG Q=75).
+   Every image is pre-passed identically in memory through JPEG (default quality=75)
+   BEFORE ELA feature extraction or CNN inference. The untouched-corner audit tests
+   whether any prior-codec leakage remains.
 2. Identity-disjoint splitting: splits are grouped by base identity stem
    (e.g. `generated.photos_v3_0000170`), so forged variants of an identity in
    validation/test NEVER share an authentic twin in train.
@@ -20,6 +21,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import random
 import sys
 import time
@@ -376,7 +378,17 @@ def run_pytorch_resnet18(
     }
 
 
+def compute_split_sha256(splits: Dict[str, List[Dict[str, str]]]) -> str:
+    payload = [
+        f"{split_name}|{r['stem']}|{r['attack']}|{r['label']}"
+        for split_name in sorted(splits.keys())
+        for r in splits[split_name]
+    ]
+    return hashlib.sha256("\n".join(payload).encode("utf-8")).hexdigest()
+
+
 def log_to_mlflow(report: Dict[str, object]) -> str | None:
+    os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
     try:
         import mlflow
     except Exception:
@@ -485,7 +497,8 @@ def main() -> None:
 
     splits = build_identity_disjoint_samples(args.data_root, max_per_class=args.max_per_class)
     split_counts = {k: len(v) for k, v in splits.items()}
-    print("Identity-disjoint splits:", split_counts, flush=True)
+    split_sha256 = compute_split_sha256(splits)
+    print("Identity-disjoint splits:", split_counts, "sha256:", split_sha256, flush=True)
 
     ela_res = run_ela_lr_baseline(splits, jpeg_quality=args.jpeg_quality)
     print("ELA+LR test metrics:", ela_res["metrics"], "attack_recall:", ela_res["attack_recall"], flush=True)
@@ -524,6 +537,7 @@ def main() -> None:
             "be interpreted as calibrated real-world passport/Aadhaar fraud probabilities."
         ),
         "split_counts": split_counts,
+        "split_sha256": split_sha256,
         "ela_lr_baseline": ela_res,
         "codec_shortcut_audit": shortcut_audit,
         "codec_fair_attack_type_benchmark": attack_fair,

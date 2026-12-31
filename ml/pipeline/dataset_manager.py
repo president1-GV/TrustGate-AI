@@ -222,7 +222,7 @@ def safe_extract_archive(archive_path: Path, dest_dir: Path) -> None:
                 target = (dest_dir / member.name).resolve()
                 if not str(target).startswith(str(dest_resolved) + os.sep) and target != dest_resolved:
                     raise ValueError(f"Unsafe tar path blocked: {member.name}")
-            tf.extractall(dest_dir)
+            tf.extractall(dest_dir, filter="data")
     else:
         raise ValueError(f"Unsupported archive format: {archive_path}")
 
