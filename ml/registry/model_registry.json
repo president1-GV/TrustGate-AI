@@ -1,0 +1,61 @@
+{
+  "schema_version": "2.0.0",
+  "updated_at": "2026-12-31T11:14:41.559557+00:00",
+  "models": {
+    "doc_classifier_cnn:v1": {
+      "model_name": "doc_classifier_cnn",
+      "architecture": "CompactDocCNN (3 conv blocks + AdaptiveAvgPool + Linear)",
+      "version": "v1",
+      "task": "indian_synthetic_kyc_5class_document_classification",
+      "artifact_path": "ai\\checkpoints\\doc_classifier_cnn_v1.pt",
+      "artifact_sha256": "a2b36b948623ea52019d39675242943ec6fb37e4bafd9f583e5e2f983ed70019",
+      "dataset": {
+        "name": "local_synthetic_indian_kyc",
+        "dataset_sha256": "b63e42eeae084f93a0d69add859e1909085c085b6c9a4076bc89708373093672",
+        "split_sha256": "e8a37711639f7861b28327a10c2ea9927ac9636775af7e515e118036e99d94f4"
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "macro_precision": 1.0,
+        "macro_recall": 1.0,
+        "macro_f1": 1.0,
+        "inference_ms_per_image": 0.599,
+        "training_seconds": 34.34,
+        "final_val_accuracy": 1.0,
+        "epochs": 6
+      },
+      "parameters_count": 20117,
+      "author": "TRUSTGATE_AI_MLOPS",
+      "registered_at": "2026-12-30T19:01:49.846489+00:00"
+    },
+    "idnet_est_forgery_resnet18:v1": {
+      "model_name": "idnet_est_forgery_resnet18",
+      "architecture": "ResNet18 (JPEG Q=75 normalized, 1-logit BCE head)",
+      "version": "v1",
+      "task": "idnet2025_est_synthetic_forgery_binary_classification",
+      "artifact_path": "ai\\checkpoints\\idnet_est_forgery_resnet18_v1.pt",
+      "artifact_sha256": "76fe393ed2359c024f09811873b301ae5ee44664cdde89d60db4023fbcfef382",
+      "dataset": {
+        "name": "cactuslab/IDNet-2025/EST",
+        "dataset_sha256": "bd4c6763707fba2bb64eb8d70b65916a5dcb31c7c7109796326cf412cf142ef6",
+        "split_sha256": "d5eb622bde1416e09243ba2b237c5f0d2c13aced52ed83c7a012db004e99df50"
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "roc_auc": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "codec_fair_attack_type_roc_auc": 0.7788,
+        "inference_ms_per_image": 18.86,
+        "training_seconds": 147.23,
+        "epochs": 3
+      },
+      "parameters_count": 11177025,
+      "author": "TRUSTGATE_AI_MLOPS",
+      "registered_at": "2026-12-31T11:14:41.559557+00:00"
+    }
+  }
+}

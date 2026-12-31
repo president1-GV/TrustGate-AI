@@ -29,11 +29,14 @@ jobs:
       - name: Setup Node.js Runtime
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
-      - name: Install Pinned Dependencies
-        run: npm ci
+      - name: Install Dependencies
+        run: npm install --no-audit --no-fund
 
       - name: Automated Security Check & Verification Suite
+        env:
+          VITE_SUPABASE_URL: https://ci-placeholder.supabase.co
+          VITE_SUPABASE_ANON_KEY: ci-placeholder-public-anon-key-00000000
         run: node scripts/security-check.cjs

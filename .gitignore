@@ -43,6 +43,8 @@ ai/datasets/kyc_huggingface/
 ai/datasets/merged/
 datasets/
 data/
+mlruns/
+mlflow.db
 *.dump
 *.sql.gz
 biometric_exports/
